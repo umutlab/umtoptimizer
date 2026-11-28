@@ -2,7 +2,6 @@ using System.IO;
 
 namespace UMToptimizer.Core;
 
-/// <summary>Komut satırı: UMToptimizer.exe &lt;windows|android|profiles&gt; ...</summary>
 public static class Cli
 {
     private const string Help = """
@@ -18,12 +17,10 @@ public static class Cli
           UMToptimizer android install-adb
         """;
 
-    /// <summary>Değer alan seçenekler; değerleri konum argümanı sayılmaz.</summary>
     private static readonly HashSet<string> ValueOptions = new(StringComparer.OrdinalIgnoreCase) { "--serial" };
 
     internal sealed record Parsed(string[] Positional, HashSet<string> Flags, Dictionary<string, string> Options);
 
-    /// <summary>Saf fonksiyon: argümanları konum / bayrak / değerli seçenek olarak ayırır.</summary>
     internal static Parsed Parse(string[] args)
     {
         var positional = new List<string>();

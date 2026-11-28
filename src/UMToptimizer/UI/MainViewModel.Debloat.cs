@@ -2,7 +2,6 @@ using UMToptimizer.Core;
 
 namespace UMToptimizer.UI;
 
-/// <summary>Debloat listesindeki bir satır: cihazdaki paket + (varsa) UAD açıklaması + seçim durumu.</summary>
 public sealed class PackageRow : Observable
 {
     private readonly Action _changed;
@@ -34,7 +33,6 @@ public sealed class PackageRow : Observable
     public string LevelText { get; }
     public string ListText { get; }
     public string Description { get; }
-    /// <summary>Açıklamanın ilk satırı (liste satırında tek satır gösterilir).</summary>
     public string Short { get; }
     public string DependsText { get; }
     public string NeededByText { get; }
@@ -52,10 +50,8 @@ public sealed class PackageRow : Observable
     };
 }
 
-/// <summary>Güvenlik düzeyi süzgeci. Level=null → tümü.</summary>
 public sealed record LevelFilter(string Name, string Hint, Removal? Level);
 
-/// <summary>Debloat sayfası: sistem paketlerini tara, seçilenleri kaldır, kaldırılmışları geri getir.</summary>
 public sealed partial class MainViewModel
 {
     private List<PackageRow> _allRows = [];
@@ -81,14 +77,13 @@ public sealed partial class MainViewModel
     public LevelFilter DebloatLevel { get => _debloatLevel; set { if (value is not null && Set(ref _debloatLevel, value)) RefreshRows(); } }
 
     private int _debloatView;
-    /// <summary>0 Yüklü paketler (kaldırma) · 1 Kaldırılmış paketler (geri getirme)</summary>
     public int DebloatView
     {
         get => _debloatView;
         set
         {
             if (!Set(ref _debloatView, Math.Clamp(value, 0, 1))) return;
-            ClearSelection(); // görünümler farklı işlem yapar; diğer görünümde gizli seçim kalmasın
+            ClearSelection();
             RefreshRows();
         }
     }
@@ -100,12 +95,10 @@ public sealed partial class MainViewModel
     public IReadOnlyList<PackageRow> DebloatRows { get => _debloatRows; private set => Set(ref _debloatRows, value); }
 
     private PackageRow? _debloatFocus;
-    /// <summary>Ayrıntı panelinde gösterilen satır (işaretli olmasından bağımsız).</summary>
     public PackageRow? DebloatFocus { get => _debloatFocus; set => Set(ref _debloatFocus, value); }
 
     private bool _debloatScanned, _debloatEmpty, _canScan, _canDebloat;
     public bool DebloatScanned { get => _debloatScanned; private set => Set(ref _debloatScanned, value); }
-    /// <summary>Tarama yapıldı ama süzgeçle eşleşen paket yok.</summary>
     public bool DebloatEmpty { get => _debloatEmpty; private set => Set(ref _debloatEmpty, value); }
     public bool CanScan { get => _canScan; private set => Set(ref _canScan, value); }
     public bool CanDebloat { get => _canDebloat; private set => Set(ref _canDebloat, value); }
@@ -121,12 +114,8 @@ public sealed partial class MainViewModel
     public string SelectionText { get => _selectionText; private set => Set(ref _selectionText, value); }
     public string DebloatEmptyText { get => _debloatEmptyText; private set => Set(ref _debloatEmptyText, value); }
 
-    // ---------------- Durum ----------------
-
-    /// <summary>UpdateState'in parçası: tarama/eylem düğmelerinin etkinliği ve nedenleri.</summary>
     private void UpdateDebloatState()
     {
-        // Tarama sonucu tek bir cihaza aittir; başka cihaz seçilirse (veya cihaz çıkarılırsa) eski liste gösterilmez.
         if (_debloatSerial is not null && !IsBusy && Device?.Serial != _debloatSerial) ClearDebloat();
 
         ScanWhy = ApplyAndroidWhy;
@@ -166,7 +155,6 @@ public sealed partial class MainViewModel
         DebloatFocus = DebloatRows.FirstOrDefault(r => r.Name == focus);
     }
 
-    /// <summary>Görünüm, düzey ve aramaya göre görünen satırları yeniden üretir.</summary>
     private void RefreshRows()
     {
         var restore = DebloatView == 1;
@@ -174,7 +162,6 @@ public sealed partial class MainViewModel
         var rows = _allRows.Where(r => r.Removed == restore
             && (restore || DebloatLevel.Level is null || r.Level == DebloatLevel.Level)
             && (query.Length == 0 || r.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || r.Description.Contains(query, StringComparison.OrdinalIgnoreCase)));
-        // Geri getirme görünümünde bu uygulamayla kaldırılanlar (en yenisi üstte) önce gelir.
         var focus = DebloatFocus;
         DebloatRows = restore
             ? rows.OrderByDescending(r => r.RemovedAt ?? DateTimeOffset.MinValue).ThenBy(r => r.Name, StringComparer.Ordinal).ToList()
@@ -188,7 +175,6 @@ public sealed partial class MainViewModel
         if (!_bulkSelect) UpdateDebloatState();
     }
 
-    /// <summary>Görünen satırları işaretler. Güvensiz ve listede olmayan paketler toplu seçime asla girmez; tek tek işaretlenmeleri gerekir.</summary>
     private void SelectVisible()
     {
         _bulkSelect = true;
@@ -209,9 +195,6 @@ public sealed partial class MainViewModel
         UpdateDebloatState();
     }
 
-    // ---------------- Eylemler ----------------
-
-    /// <summary>Arka planda çalışır: paketleri okur, UAD açıklamaları ve kaldırma geçmişiyle birleştirir.</summary>
     private async Task<List<PackageRow>> LoadRowsAsync(string serial, CancellationToken ct)
     {
         var packages = await _backend.ScanPackagesAsync(serial, ct);
@@ -233,7 +216,7 @@ public sealed partial class MainViewModel
         });
         if (!ok || rows is null || Device?.Serial != d.Serial) return;
         SetRows(d.Serial, rows);
-        ActivityVisible = false; // tarama günlüğü boş; panel listeye yer açsın
+        ActivityVisible = false;
     }
 
     private async Task DebloatActAsync()
@@ -283,7 +266,6 @@ public sealed partial class MainViewModel
             }
             finally
             {
-                // İptal/hata olsa bile liste cihazın gerçek durumunu göstersin. Okunamazsa liste temizlenir (yeniden tarama istenir).
                 try { rows = await LoadRowsAsync(d.Serial, _life.Token); }
                 catch (Exception e) when (e is UserException or OperationCanceledException) { rows = null; }
             }
