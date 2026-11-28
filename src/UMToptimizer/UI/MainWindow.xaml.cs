@@ -6,7 +6,6 @@ using Microsoft.Win32;
 
 namespace UMToptimizer.UI;
 
-/// <summary>Yalnızca görünüme özgü işler: günlük kutusu, odak yönetimi, dosya seçici. Mantığın tamamı MainViewModel'de.</summary>
 public partial class MainWindow : Window
 {
     private const int MaxLogChars = 400_000;
@@ -18,7 +17,6 @@ public partial class MainWindow : Window
 
     public MainWindow() : this(new MainViewModel()) { }
 
-    /// <summary>Testler sahte arka uçlu bir görünüm modeli verebilir.</summary>
     internal MainWindow(MainViewModel vm)
     {
         DataContext = _vm = vm;
@@ -27,7 +25,7 @@ public partial class MainWindow : Window
         _vm.LogCleared += () => { LogBox.Clear(); _logLength = 0; };
         _vm.LogAppended += AppendLog;
         _vm.PropertyChanged += OnViewModelChanged;
-        _timer.Tick += (_, _) => _vm.Tick(); // günlük ve ilerleme saniyede en çok 10 kez arayüze yansır
+        _timer.Tick += (_, _) => _vm.Tick();
 
         Loaded += (_, _) => { NavHome.Focus(); _vm.Start(); };
         Closed += (_, _) => { _timer.Stop(); _vm.Dispose(); };
@@ -42,7 +40,6 @@ public partial class MainWindow : Window
                 break;
 
             case nameof(MainViewModel.Confirm) when _vm.Confirm is not null:
-                // Odak onay katmanına, güvenli seçeneğe taşınır: yanlışlıkla Enter'a basmak sistemi değiştirmez.
                 _focusBeforeConfirm = Keyboard.FocusedElement;
                 Dispatcher.BeginInvoke(() => ConfirmNo.Focus(), DispatcherPriority.Input);
                 break;
@@ -57,11 +54,10 @@ public partial class MainWindow : Window
 
     private void AppendLog(string chunk)
     {
-        // Uzunluk ayrı sayılır: LogBox.Text her okunuşta tüm metni (yüz binlerce karakter) yeniden üretir.
         if (_logLength + chunk.Length > MaxLogChars)
         {
             var text = LogBox.Text;
-            LogBox.Text = text[^Math.Min(text.Length, MaxLogChars / 2)..]; // bellek sınırı: yalnızca son yarı kalır
+            LogBox.Text = text[^Math.Min(text.Length, MaxLogChars / 2)..];
             _logLength = LogBox.Text.Length;
         }
         _logLength += chunk.Length;
@@ -69,7 +65,6 @@ public partial class MainWindow : Window
         LogBox.ScrollToEnd();
     }
 
-    /// <summary>Paket listesinde odak satırdadır; Boşluk o satırın onay kutusunu değiştirir (klavyeyle toplu seçim).</summary>
     private void PackageList_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key != Key.Space || sender is not System.Windows.Controls.ListBox { SelectedItem: PackageRow row }) return;

@@ -24,7 +24,6 @@ public sealed record AdbDevice(string Serial, string State, string Model)
     internal static List<AdbDevice> ParseAll(string text) =>
         text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(Parse).OfType<AdbDevice>().ToList();
 
-    /// <summary>"serial  device product:x model:y ..." (boşluk) veya "serial\tdevice" (sekme) satırını çözer.</summary>
     public static AdbDevice? Parse(string line)
     {
         var t = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
@@ -33,7 +32,6 @@ public sealed record AdbDevice(string Serial, string State, string Model)
     }
 }
 
-/// <summary>adb.exe'yi bulma, kurma, cihazları izleme ve komut çalıştırma.</summary>
 public static partial class Adb
 {
     public const string PlatformToolsUrl = "https://dl.google.com/android/repository/platform-tools-latest-windows.zip";
@@ -41,31 +39,26 @@ public static partial class Adb
 
     private static volatile string? _path;
 
-    /// <summary>Bulunan adb.exe (önbellekli). Bulunamadıysa her erişimde yeniden aranır; arayüz bunu arka planda çağırır.</summary>
     public static string? Path
     {
         get
         {
             var path = _path;
-            if (path is not null && !File.Exists(path)) path = null; // adb.exe silinmiş/taşınmış: eski yol kullanılmaz
+            if (path is not null && !File.Exists(path)) path = null;
             return _path = path ?? Locate();
         }
     }
 
-    /// <summary>Önbelleği atıp yeniden arar (ADB kurulduktan/seçildikten sonra).</summary>
     public static string? Refresh() => _path = Locate();
 
     private static string Exe => Path ?? throw new UserException("ADB bulunamadı. Android sayfasındaki \"ADB'yi indir\" düğmesini kullan.");
 
     [GeneratedRegex(@"^[A-Za-z0-9._:\[\]%\-]{1,128}$")] private static partial Regex SerialRx();
 
-    /// <summary>Seri numarası adb'ye argüman olarak gider; '-' ile başlayan veya garip karakterli değerler reddedilir.</summary>
     public static bool IsSafeSerial(string? serial) => serial is { Length: > 0 } && serial[0] != '-' && SerialRx().IsMatch(serial);
 
     private static string Checked(string serial) =>
         IsSafeSerial(serial) ? serial : throw new UserException("Geçersiz cihaz seri numarası.");
-
-    // ---------- Bulma / kurma ----------
 
     private static string? Locate()
     {
@@ -91,7 +84,6 @@ public static partial class Adb
                     .Where(d => d.Length > 0 && d.IndexOfAny(IOPath.GetInvalidPathChars()) < 0)
                     .Select(d => IOPath.Combine(d, "adb.exe")),
             ];
-            // Göreli yollar çalışma klasörüne göre çözülür (başkasının bıraktığı adb.exe çalışabilir); yalnızca tam yollar kabul edilir.
             return candidates.FirstOrDefault(c => !string.IsNullOrWhiteSpace(c) && IOPath.IsPathFullyQualified(c) && File.Exists(c));
         }
         catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
@@ -110,10 +102,6 @@ public static partial class Adb
         _path = full;
     }
 
-    /// <summary>
-    /// Resmi Google Platform Tools paketini indirir. Yeni sürüm ayrı bir klasöre açılır ve ancak
-    /// adb.exe doğrulandıktan sonra eskisinin yerine taşınır; yarıda kalan indirme mevcut ADB'yi bozmaz.
-    /// </summary>
     public static async Task InstallAsync(IProgress<double>? progress = null, CancellationToken ct = default)
     {
         var work = IOPath.Combine(AppPaths.Root, ".adb-" + Guid.NewGuid().ToString("N"));
@@ -145,7 +133,7 @@ public static partial class Adb
                 throw new UserException("ADB indirilemedi. İnternet bağlantını kontrol edip tekrar dene.", e);
             }
 
-            var fresh = IOPath.Combine(work, "platform-tools"); // arşiv "platform-tools/" klasörü içerir
+            var fresh = IOPath.Combine(work, "platform-tools");
             try { ZipFile.ExtractToDirectory(zip, work); }
             catch (Exception e) when (e is InvalidDataException or IOException) { throw new UserException("İndirilen ADB paketi bozuk çıktı. Tekrar dene.", e); }
             if (!File.Exists(IOPath.Combine(fresh, "adb.exe"))) throw new UserException("İndirilen pakette adb.exe yok. Tekrar dene.");
@@ -180,21 +168,18 @@ public static partial class Adb
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             await Proc.RunAsync(adb, ["kill-server"], ct: limit.Token);
         }
-        catch (Exception e) when (e is OperationCanceledException or UserException) { /* en iyi çaba */ }
+        catch (Exception e) when (e is OperationCanceledException or UserException) { }
     }
 
     private static void TryDelete(string dir)
     {
         try { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* artık klasör zararsız */ }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
-
-    // ---------- Komut / cihazlar ----------
 
     public static Task<ProcResult> RunAsync(IEnumerable<string> args, string? stdin = null, Action<string>? onLine = null, CancellationToken ct = default)
         => Proc.RunAsync(Exe, args, stdin, onLine, ct);
 
-    /// <summary>Belirli cihazın kabuğunda stdin'den betik çalıştırır.</summary>
     public static Task<ProcResult> ShellAsync(string serial, string script, Action<string>? onLine = null, CancellationToken ct = default)
         => RunAsync(["-s", Checked(serial), "shell"], script, onLine, ct);
 
@@ -205,10 +190,6 @@ public static partial class Adb
         return AdbDevice.ParseAll(r.Output);
     }
 
-    /// <summary>
-    /// Elle "cihazı bağla": listeyi yeniden sorar; hazır cihaz yoksa ADB sunucusunu yeniden başlatır (takılı kalmış
-    /// sunucu ve bekleyen USB izni penceresi için bilinen çare) ve USB'nin yeniden taranması için birkaç saniye bekler.
-    /// </summary>
     public static async Task<List<AdbDevice>> ReconnectAsync(Action<string>? log = null, CancellationToken ct = default)
     {
         var list = await DevicesAsync(ct);
@@ -233,11 +214,6 @@ public static partial class Adb
         if (r.ExitCode != 0) throw new UserException("Cihaz yeniden başlatılamadı. Bağlantıyı kontrol et.");
     }
 
-    /// <summary>
-    /// Sürekli yoklama yerine "adb track-devices" akışını dinler: ADB her değişiklikte 4 haneli hex uzunluk + liste gönderir.
-    /// Uzunluk BAYT cinsindendir; bu yüzden akış bayt olarak okunur (model adında ASCII dışı karakter çerçeveyi bozmasın).
-    /// Akış koparsa birkaç saniye sonra yeniden bağlanır. Asla istisna fırlatmaz; iptal edilince döner.
-    /// </summary>
     public static async Task WatchAsync(Action<IReadOnlyList<AdbDevice>> onChange, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
@@ -246,15 +222,12 @@ public static partial class Adb
             {
                 if (Path is { } adb)
                 {
-                    // İlk durum; track-devices desteklemeyen eski ADB için de yoklama görevi görür.
-                    // Süre sınırı: sunucu süreci boruları açık tutarsa izleyici sonsuza kadar takılmasın.
                     using (var limit = CancellationTokenSource.CreateLinkedTokenSource(ct))
                     {
                         limit.CancelAfter(TimeSpan.FromSeconds(20));
                         try { onChange(await DevicesAsync(limit.Token).ConfigureAwait(false)); }
                         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new UserException("ADB yanıt vermedi."); }
                     }
-                    // stderr yönlendirilmez: okunmayan bir boru dolarsa adb yazarken kilitlenir.
                     var psi = new ProcessStartInfo(adb) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
                     psi.ArgumentList.Add("track-devices");
                     psi.ArgumentList.Add("-l");
@@ -262,8 +235,6 @@ public static partial class Adb
                     if (p is not null)
                     {
                         await using var _ = ct.Register(() => Kill(p));
-                        // Güvenlik ağı: akış sessiz kalırsa (bazı sürücü/sunucu durumlarında değişiklik bildirilmiyor) liste
-                        // yine de düzenli sorulur; aksi hâlde yeni takılan cihaz ancak uygulama yeniden açılınca görünürdü.
                         using var pollStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
                         var poll = PollAsync(onChange, pollStop.Token);
                         try
@@ -292,7 +263,6 @@ public static partial class Adb
             catch (OperationCanceledException) { return; }
             catch (Exception e)
             {
-                // Geçici USB/sunucu hataları: kullanıcıya gösterilmez, yeniden denenir. Eski cihaz listesi ekranda kalmasın.
                 if (e is not UserException) CrashLog.Write("Adb.WatchAsync", e);
                 try { Refresh(); onChange([]); } catch (Exception inner) { CrashLog.Write("Adb.WatchAsync.onChange", inner); }
                 try { await Task.Delay(3000, ct); } catch (OperationCanceledException) { return; }
@@ -300,7 +270,6 @@ public static partial class Adb
         }
     }
 
-    /// <summary>İzleme akışına ek olarak listeyi 10 saniyede bir sorar. Asla istisna fırlatmaz; iptal edilince döner.</summary>
     private static async Task PollAsync(Action<IReadOnlyList<AdbDevice>> onChange, CancellationToken ct)
     {
         while (true)
@@ -313,7 +282,7 @@ public static partial class Adb
                 onChange(await DevicesAsync(limit.Token).ConfigureAwait(false));
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
-            catch (Exception e) when (e is UserException or OperationCanceledException) { /* geçici; bir sonraki turda yeniden denenir */ }
+            catch (Exception e) when (e is UserException or OperationCanceledException) { }
             catch (Exception e) { CrashLog.Write("Adb.PollAsync", e); }
         }
     }

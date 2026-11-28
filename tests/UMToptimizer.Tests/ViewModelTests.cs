@@ -9,7 +9,6 @@ using Xunit;
 
 namespace UMToptimizer.Tests;
 
-/// <summary>Dış dünyaya dokunmayan sahte arka uç: her işlem testin verdiği davranışı sergiler.</summary>
 internal sealed class FakeBackend : Backend
 {
     public string? AdbPath = @"C:\fake\adb.exe";
@@ -39,7 +38,6 @@ internal sealed class FakeBackend : Backend
 
     public override Task<List<AdbDevice>> ReconnectAsync(Action<string> log, CancellationToken ct) { Calls.Add("reconnect"); return Task.FromResult(DeviceList.ToList()); }
 
-    // Debloat: sahte cihaz paket listesini bellekte tutar; kaldırma/geri getirme listeyi günceller.
     public List<DevicePackage> Packages = [];
     public Dictionary<string, UadEntry> Uad = [];
     public HashSet<string> Rejected = [];
@@ -69,7 +67,6 @@ public sealed class ViewModelTests
         }
     }
 
-    /// <summary>Onay katmanı açılana kadar bekler, sonra cevaplar.</summary>
     private static async Task Answer(MainViewModel vm, bool yes)
     {
         await Until(() => vm.Confirm is not null, "onay katmanı");
@@ -81,14 +78,10 @@ public sealed class ViewModelTests
         var vm = new MainViewModel(backend);
         vm.Start();
         await Until(() => vm.Devices.Count == backend.DeviceList.Count && vm.Snapshots.Count == backend.SnapshotList.Count && vm.AdbMissing == (backend.AdbPath is null), "ilk durum");
-        await Task.Delay(50); // listeler atandıktan sonra türetilmiş durumun (UpdateState) da tamamlanması için
+        await Task.Delay(50);
         return vm;
     }
 
-    /// <summary>
-    /// Ekran görüntüsündeki hatanın sınıfı: işlem sırasında beklenmeyen bir istisna (NullReferenceException) çıkarsa
-    /// dışarı sızmamalı, düğmeler kilitli kalmamalı, kullanıcı ham .NET iletisi görmemeli.
-    /// </summary>
     [Fact]
     public async Task UnexpectedException_BecomesCalmNotice_AndUnlocksButtons()
     {
@@ -104,7 +97,7 @@ public sealed class ViewModelTests
         Assert.False(vm.IsBusy);
         Assert.True(vm.CanApplyWindows);
         Assert.Equal(TaskbarItemProgressState.None, vm.TaskbarState);
-        Assert.Contains("NullReferenceException", File.ReadAllText(CrashLog.File)); // ayrıntı günlükte
+        Assert.Contains("NullReferenceException", File.ReadAllText(CrashLog.File));
     }
 
     [Fact]
@@ -173,7 +166,7 @@ public sealed class ViewModelTests
             Assert.False(noAdb.CanApplyAndroid);
             Assert.Equal("Önce ADB'yi indir.", noAdb.ApplyAndroidWhy);
             Assert.Equal(AdbState.Missing, noAdb.AdbState);
-            noAdb.ApplyAndroidCommand.Execute(null); // kapalı düğmenin komutu çağrılsa bile hiçbir şey olmaz
+            noAdb.ApplyAndroidCommand.Execute(null);
             Assert.Null(noAdb.Confirm);
         }
         using (var waiting = await Started(new FakeBackend { DeviceList = [new("X1", "unauthorized", "")] }))
@@ -213,15 +206,15 @@ public sealed class ViewModelTests
         await Until(() => backend.Calls.Count == 1, "uygulama başladı");
         Assert.True(vm.IsBusy);
         Assert.True(vm.CanCancel);
-        Assert.False(vm.CanApplyWindows); // işlem sürerken diğer eylemler kilitli
+        Assert.False(vm.CanApplyWindows);
 
         vm.Tick();
-        Assert.Single(chunks);            // 500 satır tek arayüz güncellemesi
+        Assert.Single(chunks);
         Assert.Equal(0.5, vm.Progress);
         Assert.Equal(TaskbarItemProgressState.Normal, vm.TaskbarState);
 
         release.SetResult();
-        await Answer(vm, yes: true);      // "yeniden başlatılsın mı?"
+        await Answer(vm, yes: true);
         await Until(() => backend.Calls.Contains("reboot:R58M12") && !vm.IsBusy, "yeniden başlatma");
         Assert.Equal(NoticeKind.Success, vm.Notice!.Kind);
     }
@@ -244,7 +237,7 @@ public sealed class ViewModelTests
 
         Assert.Equal(NoticeKind.Info, vm.Notice!.Kind);
         Assert.False(vm.IsBusy);
-        Assert.Null(vm.Confirm); // iptal edilen işlemden sonra yeniden başlatma sorulmaz
+        Assert.Null(vm.Confirm);
     }
 
     [Fact]
@@ -272,7 +265,6 @@ public sealed class ViewModelTests
         Assert.Equal(["restore:R58M12"], backend.Calls);
     }
 
-    /// <summary>İzleyici yeni takılan cihazı bildirmese bile "Cihazı bağla" onu bulur ve düğmeleri açar.</summary>
     [Fact]
     public async Task ConnectDevice_FindsPhoneTheWatcherMissed()
     {
@@ -290,7 +282,7 @@ public sealed class ViewModelTests
         await Until(() => vm.AdbState == AdbState.Unauthorized && !vm.IsBusy, "izin bekleniyor");
         Assert.Contains("izin", vm.Notice!.Text);
 
-        backend.DeviceList = [Phone]; // izleyici bunu hiç bildirmedi
+        backend.DeviceList = [Phone];
         vm.ConnectDeviceCommand.Execute(null);
         await Until(() => vm.AdbState == AdbState.Connected && !vm.IsBusy, "cihaz bağlandı");
         Assert.Equal(new Notice(NoticeKind.Success, "SM A525F bağlandı."), vm.Notice);
@@ -362,9 +354,9 @@ public sealed class DebloatViewModelTests
     {
         using var vm = await Scanned(Device());
 
-        Assert.Equal(["com.oem.bloat", "com.oem.tips"], vm.DebloatRows.Select(r => r.Name)); // varsayılan süzgeç: Önerilen
+        Assert.Equal(["com.oem.bloat", "com.oem.tips"], vm.DebloatRows.Select(r => r.Name));
         Assert.Equal("Test açıklaması.", vm.DebloatRows[0].Short);
-        Assert.False(vm.CanDebloat); // hiçbir şey işaretli değil
+        Assert.False(vm.CanDebloat);
         Assert.NotNull(vm.DebloatWhy);
 
         vm.DebloatLevel = vm.DebloatLevels.Single(l => l.Level is null);
@@ -372,7 +364,7 @@ public sealed class DebloatViewModelTests
         Assert.Equal(Removal.Unlisted, vm.DebloatRows.Single(r => r.Name == "com.oem.mystery").Level);
 
         vm.DebloatView = 1;
-        Assert.Equal(["com.oem.gone"], vm.DebloatRows.Select(r => r.Name)); // düzey süzgeci geri getirme görünümünü daraltmaz
+        Assert.Equal(["com.oem.gone"], vm.DebloatRows.Select(r => r.Name));
 
         vm.DebloatView = 0;
         vm.DebloatSearch = "TIPS";
@@ -402,13 +394,13 @@ public sealed class DebloatViewModelTests
         vm.DebloatRows.Single(r => r.Name == "com.oem.bloat").IsSelected = true;
         vm.DebloatCommand.Execute(null);
         await Until(() => vm.Confirm is not null, "onay katmanı");
-        Assert.DoesNotContain("Dikkat", vm.Confirm!.Text); // önerilen paket için korkutucu uyarı yok
+        Assert.DoesNotContain("Dikkat", vm.Confirm!.Text);
         await Confirm(vm, yes: true);
-        await Until(() => vm.Notice is not null && vm.DebloatRows.Count == 1, "kaldırma"); // liste, bildirimden hemen sonra yenilenir
+        await Until(() => vm.Notice is not null && vm.DebloatRows.Count == 1, "kaldırma");
 
         Assert.Equal(["remove:com.oem.bloat"], backend.Calls);
         Assert.Equal(NoticeKind.Success, vm.Notice!.Kind);
-        Assert.Equal(["com.oem.tips"], vm.DebloatRows.Select(r => r.Name)); // liste cihazın yeni durumunu gösterir
+        Assert.Equal(["com.oem.tips"], vm.DebloatRows.Select(r => r.Name));
 
         vm.DebloatView = 1;
         Assert.Contains(vm.DebloatRows, r => r.Name == "com.oem.bloat");
@@ -469,10 +461,6 @@ public sealed class DebloatViewModelTests
 
 public sealed class WindowSmokeTests
 {
-    /// <summary>
-    /// Gerçek pencereyi açar (XAML ayrıştırma, kaynak anahtarları, bağlamalar). Eski sürümdeki hatanın doğrudan
-    /// regresyon testi: TaskbarItemInfo tanımlı olmalı; aksi hâlde her işlem NullReferenceException ile düşüyordu.
-    /// </summary>
     [Fact]
     public void MainWindow_Opens_WithTaskbarInfo_AndNoDispatcherErrors()
     {
@@ -500,7 +488,6 @@ public sealed class WindowSmokeTests
                 var window = new MainWindow(new MainViewModel(backend));
                 window.Show();
                 Assert.NotNull(window.TaskbarItemInfo);
-                // XAML'de kullanılan tema anahtarları gerçekten var mı? (Eksik anahtar sessizce saydam/renksiz çizilir.)
                 string[] keys =
                 [
                     "CardBackgroundFillColorDefaultBrush", "CardStrokeColorDefaultBrush", "TextFillColorPrimaryBrush", "TextFillColorSecondaryBrush",
@@ -511,24 +498,22 @@ public sealed class WindowSmokeTests
                 ];
                 Assert.DoesNotContain(keys, k => window.TryFindResource(k) is null);
                 var vm = Assert.IsType<MainViewModel>(window.DataContext);
-                for (var page = 0; page <= 4; page++) { vm.Page = page; Pump(); } // her sayfa bir kez çizilsin
+                for (var page = 0; page <= 4; page++) { vm.Page = page; Pump(); }
                 Assert.Equal(TaskbarItemProgressState.None, window.TaskbarItemInfo.ProgressState);
 
-                // Kullanıcının bildirdiği akışın aynısı: Windows → Profili uygula → onayla → işlem çalışır.
                 vm.Page = 1;
                 vm.ApplyWindowsCommand.Execute(null);
                 PumpUntil(() => vm.Confirm is not null, "onay katmanı");
                 vm.ConfirmYesCommand.Execute(null);
                 PumpUntil(() => vm.IsBusy, "işlem başladı");
-                Assert.Equal(TaskbarItemProgressState.Indeterminate, window.TaskbarItemInfo.ProgressState); // eski sürüm tam burada düşüyordu
+                Assert.Equal(TaskbarItemProgressState.Indeterminate, window.TaskbarItemInfo.ProgressState);
                 PumpUntil(() => vm.Notice is not null, "işlem bitti");
                 Assert.Equal(NoticeKind.Success, vm.Notice!.Kind);
                 Assert.Equal(["windows:Standard"], backend.Calls);
                 Assert.Contains("sahte günlük satırı", window.LogBox.Text);
                 Assert.Equal(TaskbarItemProgressState.None, window.TaskbarItemInfo.ProgressState);
-                Assert.True(vm.CanApplyWindows); // düğmeler kilitli kalmadı
+                Assert.True(vm.CanApplyWindows);
 
-                // Debloat sayfası gerçek satırlarla çizilir: satır şablonu, düzey rozeti ve ayrıntı paneli bağlamaları.
                 vm.Page = 4;
                 PumpUntil(() => vm.CanScan, "cihaz hazır");
                 vm.ScanPackagesCommand.Execute(null);

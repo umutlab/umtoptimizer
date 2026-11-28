@@ -5,9 +5,6 @@ namespace UMToptimizer.Core;
 
 public enum Platform { Windows, Android }
 
-/// <summary>Tek profil tipi: Windows profilleri PowerShell moduna, Android profilleri gömülü .bat dosyasına işaret eder.</summary>
-/// <remarks>Bilerek record DEĞİL: tembel yüklenen _commands alanı record eşitliğine/özetine girer ve seçimden sonra
-/// özet değişirdi (liste seçimi özet tabanlı izlenir). Sınıf olarak kimlik = başvuru; katalogda her profil tektir.</remarks>
 public sealed class Profile(string id, Platform platform, string name, string subtitle, string description, string risk, string source, params string[] highlights)
 {
     public string Id { get; } = id;
@@ -21,7 +18,6 @@ public sealed class Profile(string id, Platform platform, string name, string su
 
     private IReadOnlyList<string>? _commands;
 
-    /// <summary>Android komutları ("adb shell " öneki atılmış, tekrarlar ayıklanmış). İlk erişimde yüklenir.</summary>
     public IReadOnlyList<string> Commands => _commands ??= Platform == Platform.Android ? LoadCommands(Source) : [];
 
     public string Badge => Platform == Platform.Android ? $"{Commands.Count:N0} komut" : Source == "Aggressive" ? "İleri seviye" : "Önerilen";
@@ -38,12 +34,10 @@ public sealed class Profile(string id, Platform platform, string name, string su
             .ToArray();
     }
 
-    /// <summary>"adb shell ..." satırını cihaz kabuğunda çalışacak komuta çevirir.</summary>
     internal static string Normalize(string line)
     {
         line = line.Trim();
         if (line.StartsWith("adb shell ", StringComparison.OrdinalIgnoreCase)) line = line[10..].Trim();
-        // Komutun tamamını tek tırnakla saran satır ('settings put ...') kabukta tek kelime sayılıp hata veriyordu.
         if (line.Length > 1 && line[0] == '\'' && line[^1] == '\'' && line.Count(c => c == '\'') == 2) line = line[1..^1];
         return line;
     }
@@ -98,7 +92,6 @@ public static class Profiles
 
     public static IEnumerable<Profile> For(Platform p) => All.Where(x => x.Platform == p);
 
-    /// <summary>Id, ad ("extraboost"/"Extra Boost") veya eski CLI adlarıyla (balanced/performance) bulur.</summary>
     public static Profile? Find(Platform p, string key)
     {
         static string Flat(string s) => s.Replace(" ", "").Replace("-", "").Replace("_", "").ToLowerInvariant();

@@ -1,13 +1,11 @@
 name: release
 
-# "v4.0.0" gibi bir etiket gönderildiğinde: test → publish → setup → GitHub Release.
-# Yayımlanan dosyalar geliştirici makinesinden değil, bu depodaki kaynaktan derlenir.
 on:
   push:
     tags: ['v*.*.*']
 
 permissions:
-  contents: write   # yalnızca sürüm oluşturmak için
+  contents: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -18,13 +16,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     env:
-      TAG: ${{ github.ref_name }}   # betiklere ortam değişkeni olarak verilir (komut metnine gömülmez)
+      TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           dotnet-version: '10.0.x'
 
@@ -35,7 +33,7 @@ jobs:
         shell: powershell
         run: |
           $version = $env:TAG -replace '^v', ''
-          .\build.ps1 -Version $version   # sürüm biçimini build.ps1 doğrular; testler başarısızsa durur
+          .\build.ps1 -Version $version
 
       - name: Taşınabilir exe + özetler
         shell: powershell

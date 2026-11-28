@@ -1,8 +1,6 @@
-﻿; UMToptimizer 4 — Inno Setup 6 kurulum betiği
-; Derleme: ..\build.ps1  (önce dotnet publish, sonra ISCC çalıştırır)
-
+﻿
 #ifndef AppVersion
-  #define AppVersion "4.1.1"
+  #define AppVersion "4.1.2"
 #endif
 #define AppName "UMToptimizer"
 #define AppExe  "UMToptimizer.exe"
@@ -18,7 +16,6 @@ AppSupportURL=https://github.com/umutlab/umtoptimizer/issues
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
-; Kullanıcı seçsin: yalnızca kendim (UAC yok) veya tüm kullanıcılar
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
@@ -59,9 +56,5 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Run]
-; ADB, kurulumu başlatan kullanıcının profiline indirilir (yönetici kurulumunda bile)
 Filename: "{app}\{#AppExe}"; Parameters: "android install-adb"; StatusMsg: "{cm:GettingAdb}"; Tasks: getadb; Flags: runhidden waituntilterminated runasoriginaluser
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
-
-; Not: %LOCALAPPDATA%\UMToptimizer (Android yedekleri, günlükler) ve %ProgramData%\UMToptimizer (Windows yedeği)
-; kaldırmada bilerek SİLİNMEZ; program kaldırıldıktan sonra da geri yükleme yapılabilsin.
