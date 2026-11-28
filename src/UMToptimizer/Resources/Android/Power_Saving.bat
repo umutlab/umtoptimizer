@@ -33,7 +33,7 @@ adb shell settings put global uclamp_min_top_app 15
 adb shell settings put global uclamp_min_latency_sensitive 20
 
 adb shell cmd power set-fixed-performance-mode-enabled 0
-adb shell cmd power set-mode 2
+adb shell cmd power set-mode 1
 adb shell setprop debug.performance.tuning 2
 adb shell settings put global persist.sys.powmillet.enable true
 adb shell settings put global vendor.power.pasr.enabled true

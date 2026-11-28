@@ -5,7 +5,7 @@ adb shell settings put global doze.pulse.schedule 3600s,10800s,21600s
 
 adb shell setprop debug.app.performance_restricted true
 adb shell settings put global restricted_device_performance 1,1
-adb shell cmd power set-mode 2
+adb shell cmd power set-mode 1
 adb shell setprop debug.performance.tuning 2
 adb shell settings put global android.os.adpf_platform_power_efficiency true
 adb shell settings put global android.os.adpf_gpu_report_actual_work_duration true

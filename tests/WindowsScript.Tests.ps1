@@ -1,7 +1,4 @@
-﻿# Windows betiğinin yedek → uygula → geri yükle döngüsünü ve güvenlik denetimlerini GERÇEK SİSTEME DOKUNMADAN test eder.
-# Tablo yalnızca HKCU:\Software\UMToptimizerTest altındaki sahte anahtarlarla değiştirilir, veri klasörü geçicidir.
-# Çalıştırma: powershell -NoProfile -ExecutionPolicy Bypass -File tests\WindowsScript.Tests.ps1
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot '..\src\UMToptimizer\Resources\Windows\UMToptimizer-Windows.ps1'
 $tmp = Join-Path $env:TEMP ("umt-pstest-" + [guid]::NewGuid().ToString('N'))
 $K = 'HKCU:\Software\UMToptimizerTest'
@@ -9,13 +6,11 @@ $fail = 0
 function Check($name, $cond) { if ($cond) { Write-Host "  ✓ $name" -ForegroundColor Green } else { Write-Host "  ✗ $name" -ForegroundColor Red; $script:fail++ } }
 
 try {
-    # Nokta ile yükle: yalnızca fonksiyonlar tanımlanır (giriş noktası çalışmaz)
     . $script -DataRoot $tmp
     $ErrorActionPreference = 'Stop'
     New-Item -ItemType Directory -Force -Path $tmp, (Join-Path $tmp 'logs') | Out-Null
     $LogPath = Join-Path $tmp 'logs\test.log'
 
-    # Sahte başlangıç durumu: biri var (DWord), biri var (Binary), biri yok, anahtarı hiç olmayan biri
     Remove-Item $K -Recurse -Force -ErrorAction SilentlyContinue
     New-Item $K -Force | Out-Null
     New-ItemProperty $K -Name Existing -Value 7 -PropertyType DWord | Out-Null
@@ -104,7 +99,7 @@ try {
     $acl = Join-Path $tmp 'dacl'
     New-Item -ItemType Directory -Force -Path $acl | Out-Null
     Check 'başlangıçta güvenilir (yalnızca bize ve sisteme ait kurallar)' (Test-TrustedAcl $acl)
-    icacls.exe $acl /grant '*S-1-1-0:(OI)(CI)M' /Q | Out-Null     # saldırganın önceden eklediği kural: Everyone → Değiştir
+    icacls.exe $acl /grant '*S-1-1-0:(OI)(CI)M' /Q | Out-Null
     Check 'yabancı yazma kuralı güvenilmez sayılır' (-not (Test-TrustedAcl $acl))
     Set-ProtectedAcl $acl
     Check 'Set-ProtectedAcl sonrası güvenilir' (Test-TrustedAcl $acl)
@@ -133,7 +128,6 @@ try {
     Write-Host '14) Dış programlar süre sınırıyla çalışır (takılan adım profili kilitlemez)'
     $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
     Check 'biten programın çıkış kodu döner' ((Invoke-Timed $ps '-NoProfile -Command exit 7' 60) -eq 7)
-    # OneDrive/Edge kaldırıcıları gibi arka planda süreç bırakıp çıkan program: bırakılan süreç beklenmez
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $code = Invoke-Timed $ps '-NoProfile -Command "Start-Process ping.exe ''-n 30 127.0.0.1'' -WindowStyle Hidden; exit 0"' 60
     Check 'arka planda süreç bırakan program beklenmez' ($code -eq 0 -and $sw.Elapsed.TotalSeconds -lt 20)
