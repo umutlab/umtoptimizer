@@ -4,7 +4,7 @@
 
 **Windows ve Android (ADB) için açık kaynak optimizasyon kontrol merkezi.**
 
-Güncel sürüm: [**4.1.1**](https://github.com/umutlab/umtoptimizer/releases/tag/v4.1.1)
+Güncel sürüm: [**4.1.2**](https://github.com/umutlab/umtoptimizer/releases/tag/v4.1.2)
 
 UMToptimizer Web : https://umtoptimizer.vercel.app/
 
@@ -12,12 +12,32 @@ UMToptimizer Web : https://umtoptimizer.vercel.app/
 
 > ⚠️ Bu araç sistem ayarlarını değiştirir. Her uygulamadan önce otomatik yedek alır ve tek tıkla geri yükleme sunar; yine de **Agresif** Windows profili bazı uygulamaları kalıcı olarak kaldırır. Uygulamadan önce açıklamaları okuyun.
 
+## Ekran görüntüleri
+
+<p align="center">
+  <img src="docs/screenshots/01-genel-bakis.png" alt="Genel bakış sayfası: Windows, Android ve Yedekler kartları" width="860">
+</p>
+
+| Windows profilleri | Android (ADB) profilleri |
+|---|---|
+| ![Windows sayfası: Standart ve Agresif profiller, riskler ve seçenekler](docs/screenshots/02-windows.png) | ![Android sayfası: cihaz seçimi ve ADB profilleri](docs/screenshots/03-android.png) |
+
+| Debloat (Android) | Geri yükleme |
+|---|---|
+| ![Debloat sayfası: paket tarama, güvenlik düzeyleri](docs/screenshots/04-debloat.png) | ![Geri yükleme sayfası: Windows ve Android yedekleri](docs/screenshots/05-geri-yukleme.png) |
+
+<sub>Görüntüler sürüm 4.1.1 taşınabilir exe'sinden (SHA-256 `070b0a04…eb2710`, sürüm notlarıyla eşleşiyor) cihaz bağlı değilken alındı; hiçbir profil uygulanmadı.</sub>
+
+## İçindekiler
+
+[İndir](#i̇ndir) · [Ne yapar?](#ne-yapar) · [Debloat](#debloat-android) · [Kod incelemesi ve güvenlik denetimi](#kod-incelemesi-ve-güvenlik-denetimi-kasım-2026) · [Tasarım notları](#tasarım-notları) · [Güvenlik](#güvenlik) · [Testler](#testler) · [Bilinen sınırlamalar](#bilinen-sınırlamalar) · [Mimari](#mimari) · [Komut satırı](#komut-satırı) · [Derleme](#derleme)
+
 ## İndir
 
 [**Releases**](https://github.com/umutlab/umtoptimizer/releases/latest) sayfasından indirin:
 
-- `UMToptimizer-Setup-4.1.1.exe`: kurulum sihirbazı ("yalnızca benim için" seçilirse yönetici izni istemez).
-- `UMToptimizer-4.1.1-portable.exe`: kurulum gerektirmeyen tek dosya.
+- `UMToptimizer-Setup-4.1.2.exe`: kurulum sihirbazı ("yalnızca benim için" seçilirse yönetici izni istemez).
+- `UMToptimizer-4.1.2-portable.exe`: kurulum gerektirmeyen tek dosya.
 
 .NET kurulu olması gerekmez (self-contained). Windows 10 1809 ve üzeri, x64.
 Dosyalar imzalı değildir; Windows SmartScreen "bilinmeyen yayımcı" uyarısı gösterebilir ("Ek bilgi → Yine de çalıştır").
@@ -68,6 +88,89 @@ Paket açıklamaları ve güvenlik düzeyleri [Universal Android Debloater Next 
 Cihaz takılınca otomatik algılanır: uygulama `adb track-devices` akışını dinler, buna ek olarak listeyi 10 saniyede bir yeniden sorar.
 Telefon yine de görünmezse Android ve Debloat sayfalarındaki **Cihazı bağla** düğmesi listeyi elle yeniler; hazır cihaz bulamazsa ADB sunucusunu yeniden başlatır
 ve sonucu söyler (bağlandı / telefonda izin bekliyor / bulunamadı).
+
+## Kod incelemesi ve güvenlik denetimi (Kasım 2026)
+
+Sürüm 4.1.1'in tüm kaynağı (C#, PowerShell, ADB komut listeleri, Inno Setup, GitHub Actions) üç ayrı inceleme ajanıyla paralel olarak tarandı,
+kütüphane ve platform davranışları [Context7](https://context7.com) üzerinden güncel belgelerle doğrulandı, her yüksek bulgu kodda elle teyit edildi.
+
+| İnceleme | Kapsam | Sonuç |
+|---|---|---|
+| Güvenlik (OWASP, yerel yetki yükseltme, tedarik zinciri) | `Core/*.cs`, Windows betiği, `.iss`, iş akışları, `build.ps1` | **Kritik: 0 · Yüksek: 0** · Orta: 3 · Düşük: 4 |
+| C# doğruluk (async, iptal, süreç, iş parçacığı) | `src/UMToptimizer/**/*.cs` | Yüksek: 2 · Orta: 5 · Düşük: 7 |
+| Betik ve Android komut listeleri | `UMToptimizer-Windows.ps1`, `Resources/Android/*.bat` | Yüksek: 6 · Orta: 9 · Düşük: 6 |
+
+**Context7 ile doğrulanan belgeler**
+
+| Kaynak | Kullanıldığı yer |
+|---|---|
+| GitHub Actions — *Secure use reference* (`/websites/github_en_actions`) | Eylemleri tam commit SHA'sına sabitleme; `${{ }}` ifadelerini ara ortam değişkeniyle geçirme (release.yml zaten `env: TAG` kullanıyor ✓) |
+| dotnet/wpf — *Using Fluent* (`/dotnet/wpf`) | `ThemeMode` API'si .NET 10'da hâlâ deneysel; `WPF0001` uyarısının `NoWarn` ile bastırılması belgeyle uyumlu ✓ |
+| AOSP ADB — *services.md / overview.md* | `host:track-devices` bağlantıyı kapatmaz, her değişimde 4 baytlık onaltılık uzunluk + liste gönderir; uygulamanın akış + 10 sn yoklama yaklaşımı bununla uyumlu ✓ |
+
+### Sürüm 4.1.2'de düzeltilenler
+
+| Önem | Bulgu | Düzeltme |
+|---|---|---|
+| Yüksek | Geri yüklemede `Enable-BitLocker -RecoveryPasswordProtector` yeni bir kurtarma parolası üretiyor, çıktısı `Out-Null` ile atılıyordu; TPM koruyucusu olmayan sistem diskinde anahtarı bilinmeyen şifreli disk kalabilirdi | Önce `-TpmProtector` ile etkinleştirilir, sonra `Add-BitLockerKeyProtector -RecoveryPasswordProtector` eklenir; koruyucu kimliği günlüğe yazılır ve kullanıcıya anahtarı hemen yedeklemesi söylenir (parolanın kendisi günlüğe **yazılmaz**) |
+| Yüksek | `Balanced.bat`: `cmd thermalservice override-status 0` telefon ısınsa bile termal durumu "yok" gösteriyordu; geri alınmıyordu | Satır kaldırıldı |
+| Yüksek | `Balanced.bat`: `cmd netpolicy set restrict-background true` tüm cihazda Veri Tasarrufu'nu açıp yeniden başlatmada da kalıyordu; geri alınmıyordu | Satır kaldırıldı |
+| Yüksek | `Balanced.bat`: `pm clear … com.samsung.android.game.gos` uygulama verisini geri dönüşsüz siliyordu | Satır kaldırıldı |
+| Yüksek | `Balanced.bat`: `verifier_verify_adb_installs 0`, `package_verifier_enable 0` uygulama yükleme doğrulamasını (Play Protect) sessizce kapatıyordu | İki satır kaldırıldı |
+| Orta | `Balanced.bat`: `audio_safe_volume_state 0`, `audio.safemedia.bypass` işitme güvenliği ses uyarısını kapatıyordu | İki satır kaldırıldı |
+| Orta | `Balanced.bat`: `preferred_network_mode 9,9` 5G'yi kapatıyordu; ayarı geri yazmak modemi yeniden programlamaz | Satır kaldırıldı |
+| Orta | `cmd power set-mode`: `1` pil tasarrufunu **açar**. Extra Boost tasarrufu açıyordu, Lite PS / Power Saving geçersiz `2` değerini kullanıyordu | Extra Boost → `0`, Lite PS ve Power Saving → `1` |
+| Orta | Agresif işareti yedeğe adımların **sonunda** yazılıyordu; profil yarıda kalırsa Teredo kapalı kalıp geri yüklemede açılmıyordu. Eski sürüm yedeğinde `Aggressive` alanı yoksa `$json.Aggressive = $true` hata veriyordu | İşaret Agresif adımlardan **önce** ve `Add-Member -Force` ile yazılır |
+| Orta | GitHub Actions eylemleri etikete (`@v4`) bağlıydı; etiket taşınırsa yayın derlemesine kod sokulabilirdi | `actions/checkout` v4.4.0, `actions/setup-dotnet` v4.3.1, `actions/upload-artifact` v4.6.2 tam commit SHA'sına sabitlendi |
+| — | Kaynakta öğretici yorumlar | Tüm yorumlar kaldırıldı: PowerShell/YAML `#` (94), C# `//` ve `///` (316), XAML/csproj `<!-- -->` (28), Inno Setup `;` (6). C# yorumları metin içeriğini (ham `"""` metinler, `@"…"`, URL'ler) bozmayan bir ayrıştırıcıyla silindi ve parantez/tırnak sayıları doğrulandı |
+
+Balanced profili bu yüzden 1.447 yerine **1.439** komut içerir (`CoreTests.Balanced_DuplicatesRemoved` güncellendi).
+PowerShell betik testleri (`tests\WindowsScript.Tests.ps1`) değişikliklerden sonra yeniden çalıştırıldı: **hepsi geçti**.
+xUnit testleri bu makinede .NET SDK olmadığı için çalıştırılamadı; sayım değişikliği, C#'taki yükleyiciyle aynı kurallar (öneki at → boşları at → `Distinct`) uygulanarak doğrulandı. CI ilk gönderimde tam test takımını çalıştırır.
+
+### Açık kalan bulgular (önerilen düzeltmeler)
+
+| Önem | Bulgu | Önerilen düzeltme |
+|---|---|---|
+| Yüksek | Pencere işlem sürerken kapatılabiliyor (`MainWindow.xaml.cs` — `Closing` işleyicisi yok). Android/Debloat oturumu yarıda öldürülür, yükseltilmiş Windows betiği görünmeden sürer | `Closing`'de `IsBusy` ise `e.Cancel = true` + onay; iptal edilemeyen işlemde kapatmayı reddet |
+| Yüksek | Debloat iptalinden sonra `finally` içindeki yeniden tarama süre sınırsız; kablo çekilmişse arayüz "meşgul" kalabilir (`MainViewModel.Debloat.cs:284-289`) | `CreateLinkedTokenSource(_life.Token)` + `CancelAfter(15 sn)` |
+| Orta | `%ProgramData%` kilitleme yarışı: klasörü önceden oluşturan standart kullanıcı sahip olarak `WRITE_DAC` hakkını korur; `icacls /setowner /T` bağlantıyı takip edebilir (`Protect-DataDir`) | Sahipliği DACL ile aynı `SetAccessControl` çağrısında (`O:BA`) al, `icacls`'a `/L` ekle, `backup.json`'a dokunmadan önce sahip/ACL denetimini yinele |
+| Orta | `platform-tools` indirmesinde özet ya da imza denetimi yok (`Adb.cs`) | `adb.exe`/`AdbWinApi.dll` için Authenticode (Google imzası) doğrula; yönlendirmeleri tek tek denetle |
+| Orta | `choco install innosetup` sürümü sabit değil; yayın işi `contents: write` yetkisiyle çalışıyor | Inno Setup kurucusunu sabit sürüm + SHA-256 ile indir; ikili dosyaları imzala, GitHub *artifact attestation* ekle |
+| Orta | Üç cihaz listesi üreticisi (ilk sorgu, akış, yoklama) sırasız; eski liste yenisinin üzerine yazabilir (`Adb.cs`) | Akışın artırdığı sıra numarası; yoklama sonucu eskiyse atılır |
+| Orta | `Step` yerel programların çıkış kodunu denetlemiyor; `powercfg`/`netsh`/DISM başarısız olsa da ✓ yazılır | `Step` içinde `$LASTEXITCODE` kontrolü |
+| Orta | Standart profil Widgets/WebExperience paketlerini kaldırıyor ve Shell `Bags` önbelleğini siliyor; risk metninde yazmıyor | Risk metnine ekle ya da Agresif'e taşı |
+| Orta | `settings put system --user 0 …` satırlarında `--user` ayar adı sanılıyor; gerçek ayar yedeklenmiyor (`Android.cs:32`) | `Normalize`'da `--user \S+` kaldır; `SafeToken` `-` ile başlayan adları reddetsin |
+| Orta | Recall kapatmanın geri yüklemede karşılığı yok | `Restore-All`'a `/Enable-Feature /FeatureName:Recall` ekle ya da geri alınamaz olarak belirt |
+| Düşük | Yazım hatalı/etkisiz komutlar (`gpu_freq_indeks`, `dumpdobugreport`, `settings put global device_config put …`), çelişen tekrarlar (ör. `debug.sqlite.wal.syncmode` OFF/NORMAL) | Listeleri temizle |
+| Düşük | Adobe hosts listesi üçüncü taraf deponun `master` dalından | Belirli commit'e sabitle + özet |
+| Düşük | Sürekli başarısız `adb` başlatma `errors.log`'u ~3 sn'de bir büyütüyor; günlük döndürme yok | Üstel bekleme, aynı hatayı bir kez yaz, boyut sınırı |
+
+### Güçlü yanlar (denetimde doğrulandı)
+
+- Yükseltilmiş betik dosyadan değil **bellekten** çalışır; SHA-256 özeti UAC komut satırına gömülüdür, kurcalanmış betik `exit 3` ile reddedilir (TOCTOU kapalı).
+- Tüm değişken değerler Base64 ile gömülür (PowerShell'in Unicode tırnaklarıyla enjeksiyon kapalı); süreçler `ArgumentList` ile, `UseShellExecute=false` ile başlatılır.
+- Paket adları `^[A-Za-z0-9_.]+$`, seri numaraları `IsSafeSerial` ile doğrulanır; ADB oturum sonuçları rastgele işaretlerle ayrıştırılır.
+- Yönetici betiği kullanıcının yazabildiği klasörlerde hiçbir dosya işlemi yapmaz; geri yükleme anahtar/ad beyaz listesine bağlıdır.
+- Kodda gömülü gizli bilgi yok; JSON yalnızca sabit türlere `System.Text.Json` ile okunur; uygulamanın NuGet bağımlılığı yoktur.
+- Kurucu uygulamayı `runasoriginaluser` ile başlatır; uygulamanın `requireAdministrator` manifesti yoktur.
+
+## Tasarım notları
+
+Sürüm 4.1.2'de kaynak koddaki tüm yorumlar (`#`, `//`, `///`, `<!-- -->`, `;`) kaldırıldı. Yorumlarda anlatılan ve kodu değiştirecek kişinin bilmesi gereken kararlar burada:
+
+- **Tek tablo, üç işlem.** Her kayıt defteri ayarı ve hizmet Windows betiğindeki tablolarda **bir kez** tanımlanır; uygulama, yedek ve geri yükleme aynı tablodan türetilir. Sütunlar: `Seviye (S=Standart, A=Agresif) | Yol | Ad | Değer`; tür değerden çıkarılır (`[int]`→DWord, `[string]`→String, `[byte[]]`→Binary).
+- **Kullanım:** uygulama betiği `-Mode Standard|Aggressive|Restore -Yes [-RestorePoint] [-AllowBitLocker] [-ReenableBitLocker] -LogPath … -UserSid …` ile çağırır; elle yönetici PowerShell'de `.\UMToptimizer-Windows.ps1` menüyü açar. Testler betiği nokta ile yükler (`. .\UMToptimizer-Windows.ps1`): yalnızca fonksiyonlar tanımlanır.
+- **`-LogPath`** yalnızca `%ProgramData%\UMToptimizer\logs` altını kabul eder; `-UserSid`, yükseltme başka bir yönetici hesabıyla yapıldığında HKCU ayarlarının uygulamayı açan kullanıcıya (`HKEY_USERS\<SID>`) yazılmasını sağlar.
+- **Veri klasörü kilitleme (`Protect-DataDir`):** bağlantılar (junction/symlink) hedeflerine dokunmadan kaldırılır, DACL tamamen değiştirilir (SYSTEM + Administrators tam, Users okuma, kalıtım kapalı). Klasör ya da yedek bu işlemden önce güvenilir bir sahibe ait değilse `backup.json` "orijinal değerler" sayılmaz ve karantinaya alınır. `icacls /grant:r` kullanılmaz: yalnızca adı geçen hesapları değiştirir, başkasının eklediği kurallar kalırdı.
+- **Atomik yedek:** geçici dosyaya yaz → geri okuyup doğrula → yerine taşı. Yedek alınamazsa hiçbir ayar değişmez. Okunamayan eski yedek ayrılır; ikinci uygulama ilk yedeği ezmez.
+- **`Start-Process -Wait` kullanılmaz:** programın başlattığı tüm alt süreçleri de bekler; OneDrive/Edge kaldırıcıları arka planda süreç bırakır, DISM bekleyen güncelleme varken süresiz bekleyebilir. Bunun yerine `Invoke-Timed` süre sınırıyla çalıştırır, süre dolunca süreç ağacını durdurur. Süreç tutamacı hemen alınır; alınmazsa `ExitCode` boş döner.
+- **Hosts filtresi:** üçüncü taraf listeden yalnızca `0.0.0.0 alan` / `127.0.0.1 alan` satırları ve adında `adobe` geçen alan adları alınır, en çok 5.000 satır. Hosts dosyası sistem ANSI kod sayfasıyla (`-Encoding Default`) yazılır ki mevcut Türkçe yorumlar bozulmasın.
+- **PowerShell değişken adları büyük/küçük harf duyarsızdır:** `$backup` yazmak `$Backup` (dosya yolu) değişkenini ezer; betikte bilinçli olarak farklı adlar kullanılır.
+- **Hizmetler:** `sc.exe` önce başlangıç türünü, sonra "gecikmeli başlatma" bayrağını yazar; korumalı hizmetlerde (DoSvc) ikincisi reddedilir ama tür değişmiştir. Bu yüzden sonuç hizmetin gerçek durumundan okunur.
+- **Sıra önemlidir:** klasör görünümü önbelleği `FolderType` ayarından önce sıfırlanır (geri alınamaz). Temizlik en sonda çalışır. Recall için DISM çıkış kodları `0`, `3010` (yeniden başlatma gerekli) ve `0x800F080C` (özellik yok) başarı sayılır.
+- **CI:** `build.yml` yalnızca `contents: read` yetkisiyle çalışır, gizli bilgi kullanmaz. `release.yml` `v*.*.*` etiketiyle tetiklenir; dosyalar geliştirici makinesinden değil depodaki kaynaktan derlenir; `contents: write` yalnızca sürüm oluşturmak içindir; etiket betiğe ortam değişkeni olarak geçer, sürüm biçimini `build.ps1` doğrular.
+- **Satır sonları:** `.bat`, `.ps1`, `.iss` dosyaları CRLF kalmalıdır (cmd ve PowerShell 5.1); `.gitattributes` bunu zorlar.
 
 ## Sürüm 4.1.1'de ne değişti?
 
@@ -151,7 +254,7 @@ Sürüm 4'te eklenenler (bağımsız bir güvenlik incelemesinin bulguları dahi
 - Mevcut bir Windows yedeği varken, yeni sürümde tabloya eklenen ayarlar yedeğe eklenmez.
 - Başka bir yönetici hesabıyla yükseltmede betik hâlâ kullanıcının kayıt defteri kovanına (`HKEY_USERS\<SID>`) yönetici olarak yazar.
 - Adobe listesi sabit bir commit'e bağlı değildir; hosts dosyası sistem ANSI kod sayfasıyla yeniden yazılır.
-- `platform-tools` paketi için Google sabit özet yayımlamıyor (güven HTTPS'e dayanır). Setup imzalı değil. GitHub Actions eylemleri ve Inno Setup sürümü sabitlenmedi.
+- `platform-tools` paketi için Google sabit özet yayımlamıyor (güven HTTPS'e dayanır). Setup imzalı değil. Inno Setup sürümü sabitlenmedi (GitHub Actions eylemleri Kasım 2026 denetiminde commit SHA'sına sabitlendi).
 - Aynı kullanıcının yükseltilmemiş ve yükseltilmiş süreçleri arasındaki sınır (UAC) güvenlik sınırı sayılmadı.
 
 ## Testler
@@ -204,7 +307,8 @@ src/UMToptimizer/
     Cli.cs                 Komut satırı
   Resources/
     Windows/UMToptimizer-Windows.ps1   Tablo tabanlı Windows profilleri
-    Android/*.bat                      Android profilleri (değiştirilmedi)
+    Android/*.bat                      Android profilleri (Kasım 2026: güvensiz 8 satır çıkarıldı, set-mode düzeltildi)
+docs/screenshots/          README ekran görüntüleri
     Android/uad_lists.json             Debloat paket listesi (Universal Android Debloater NG)
 tests/                     xUnit + PowerShell betik testleri
 installer/UMToptimizer.iss Inno Setup betiği
@@ -232,7 +336,7 @@ Sistemi değiştiren her komut `--yes` olmadan çalışmaz; yalnızca ne yapaca�
 
 ```powershell
 winget install Microsoft.DotNet.SDK.10 JRSoftware.InnoSetup   # bir kez
-.\build.ps1                    # test → publish → dist\UMToptimizer-Setup-4.1.1.exe + .sha256
+.\build.ps1                    # test → publish → dist\UMToptimizer-Setup-4.1.2.exe + .sha256
 .\build.ps1 -NoSetup           # Inno Setup olmadan: test → publish\UMToptimizer.exe
 ```
 

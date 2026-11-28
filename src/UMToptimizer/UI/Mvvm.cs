@@ -25,7 +25,6 @@ public abstract class Observable : INotifyPropertyChanged
     }
 }
 
-/// <summary>Her zaman çalıştırılabilir komut; etkinlik durumu düğmenin IsEnabled bağlamasıyla verilir (nedeni ipucunda görünsün diye).</summary>
 public sealed class Command(Action<object?> run) : ICommand
 {
     public Command(Action run) : this(_ => run()) { }
@@ -34,10 +33,6 @@ public sealed class Command(Action<object?> run) : ICommand
     public void Execute(object? parameter) => run(parameter);
 }
 
-/// <summary>
-/// Değer == parametre karşılaştırması. Hedef Visibility ise Visible/Collapsed, değilse bool üretir.
-/// Geri dönüşte (RadioButton işaretlenince) parametreyi kaynak türüne çevirip yazar.
-/// </summary>
 public sealed class EqualsConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
@@ -50,7 +45,6 @@ public sealed class EqualsConverter : IValueConverter
         value is true && parameter is not null ? System.Convert.ChangeType(parameter, targetType, CultureInfo.InvariantCulture) : Binding.DoNothing;
 }
 
-/// <summary>bool/null/boş metin → Visibility. Parametre "!" ise tersine çevirir.</summary>
 public sealed class VisibleConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)

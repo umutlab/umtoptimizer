@@ -4,8 +4,6 @@
              xmlns:ui="clr-namespace:UMToptimizer.UI"
              StartupUri="UI/MainWindow.xaml">
     <Application.Resources>
-        <!-- Görsel dil: Windows 11 Fluent. Renkler temanın kendi anlamsal anahtarlarından gelir (DynamicResource),
-             böylece açık/koyu tema ve yüksek karşıtlık kendiliğinden doğru çalışır; kodda ham renk yoktur. -->
         <FontFamily x:Key="Icons">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
         <FontFamily x:Key="Mono">Cascadia Mono, Consolas</FontFamily>
         <ui:EqualsConverter x:Key="Eq"/>
@@ -49,7 +47,6 @@
             <Setter Property="VerticalAlignment" Value="Top"/>
         </Style>
 
-        <!-- Kenar çubuğu gezinme öğesi: RadioButton = tek seçim. Klavye odağı için görünür halka korunur. -->
         <Style x:Key="Nav" TargetType="RadioButton">
             <Setter Property="GroupName" Value="Nav"/>
             <Setter Property="Cursor" Value="Hand"/>
@@ -97,7 +94,6 @@
             </Setter>
         </Style>
 
-        <!-- Profil kartı (Windows ve Android listeleri aynı şablonu paylaşır) -->
         <DataTemplate x:Key="ProfileItem">
             <Grid Margin="4,8">
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -112,7 +108,6 @@
             </Grid>
         </DataTemplate>
 
-        <!-- Seçili profilin başlığı + risk uyarısı -->
         <DataTemplate x:Key="ProfileHeader">
             <StackPanel>
                 <Border Style="{StaticResource Card}">

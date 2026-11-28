@@ -8,15 +8,13 @@ public partial class App : Application
 {
     public App()
     {
-        // Windows 11 Fluent tema: sistem açık/koyu ayarını izler, Mica arka plan.
         ThemeMode = ThemeMode.System;
 
-        // Son güvenlik ağı: yakalanmamış hiçbir istisna kullanıcıya ham hata penceresi olarak gösterilmez ve uygulamayı kapatmaz.
         DispatcherUnhandledException += (_, e) =>
         {
             e.Handled = true;
             if (MainWindow is { IsLoaded: true, DataContext: MainViewModel vm }) vm.Report(e.Exception);
-            else if (_windowShown) CrashLog.Write("Shutdown", e.Exception); // pencere kapanırken: sessizce günlüğe
+            else if (_windowShown) CrashLog.Write("Shutdown", e.Exception);
             else StartupFailed(e.Exception);
         };
         Activated += (_, _) => _windowShown = true;
@@ -26,7 +24,6 @@ public partial class App : Application
 
     private bool _windowShown;
 
-    /// <summary>Pencere hiç açılamadıysa bildirim gösterecek yer yoktur: tek, anlaşılır bir ileti verilir ve çıkılır.</summary>
     internal static void StartupFailed(Exception ex)
     {
         CrashLog.Write("Startup", ex);
