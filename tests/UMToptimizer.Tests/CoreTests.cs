@@ -29,7 +29,7 @@ public sealed class ProfileTests
     }
 
     [Fact]
-    public void Balanced_DuplicatesRemoved() => Assert.Equal(1447, Profiles.Find(Platform.Android, "balanced")!.Commands.Count);
+    public void Balanced_DuplicatesRemoved() => Assert.Equal(1439, Profiles.Find(Platform.Android, "balanced")!.Commands.Count);
 
     [Theory]
     [InlineData("adb shell settings put global x 1", "settings put global x 1")]

@@ -6,8 +6,6 @@ adb shell settings put global enable_freeform_support 1
 adb shell settings put global lockscreen.rot_override true
 adb shell settings put global sys.autobrightness_optimize true
 adb shell settings put global persist.adb.notify 0
-adb shell settings put global audio_safe_volume_state 0
-adb shell settings put global audio.safemedia.bypass true
 adb shell settings put global game_low_latency_mode 1
 adb shell settings put global persist.added_boot_bgservices 3
 adb shell settings put global persist.zygote.preload_threads 2
@@ -103,13 +101,9 @@ adb shell settings put secure screensaver_activate_on_dock 0
 adb shell settings put secure screensaver_activate_on_sleep 0
 adb shell settings put secure screensaver_enabled 0
 adb shell settings put system oneplus_lab_feature_key 1
-adb shell settings put global verifier_verify_adb_installs 0
 adb shell settings put system lab_options_visible 1
-adb shell settings put global package_verifier_enable 0
 
-adb shell cmd thermalservice override-status 0
 adb shell settings put secure game_auto_temperature_control 1
-adb shell pm clear --user 0 com.samsung.android.game.gos
 adb shell settings put system vivo_gamethermal_switch 1
 adb shell setprop debug.heat_suppression 1
 adb shell setprop debug.cpu.cooling.callback_freq_limit 0
@@ -1307,7 +1301,6 @@ adb shell settings put global network_scoring_ui_enabled 0
 adb shell settings put global tether_offload_disabled 0
 adb shell settings put global wifi_power_save 1
 adb shell settings put global mobile_data_always_on 0
-adb shell settings put global preferred_network_mode 9,9
 adb shell settings put global radio.add_power_save 1
 adb shell settings put global persist.radio.fd.counter 0
 adb shell settings put global persist.radio.fd.off.counter 0
@@ -1446,7 +1439,6 @@ adb shell settings put global captive_portal_mode 1
 adb shell settings put global captive_portal_detection_enabled 1
 adb shell settings put global adaptive_connectivity_enabled 1
 adb shell settings put global network_avoid_bad_wifi 1
-adb shell cmd netpolicy set restrict-background true
 adb shell settings put global network_prediction_enabled 0
 adb shell settings put global wifi_scan_throttle_enabled 1
 adb shell settings put global wifi_poor_connection_warning 1
