@@ -4,7 +4,7 @@
 
 **Windows ve Android (ADB) için açık kaynak optimizasyon kontrol merkezi.**
 
-Güncel sürüm: [**4.1.1**](https://github.com/umutlab/umtoptimizer/releases/tag/v4.1.1)
+Güncel sürüm: [**4.1.2**](https://github.com/umutlab/umtoptimizer/releases/tag/v4.1.2)
 
 UMToptimizer Web : https://umtoptimizer.vercel.app/
 
@@ -36,8 +36,8 @@ UMToptimizer Web : https://umtoptimizer.vercel.app/
 
 [**Releases**](https://github.com/umutlab/umtoptimizer/releases/latest) sayfasından indirin:
 
-- `UMToptimizer-Setup-4.1.1.exe`: kurulum sihirbazı ("yalnızca benim için" seçilirse yönetici izni istemez).
-- `UMToptimizer-4.1.1-portable.exe`: kurulum gerektirmeyen tek dosya.
+- `UMToptimizer-Setup-4.1.2.exe`: kurulum sihirbazı ("yalnızca benim için" seçilirse yönetici izni istemez).
+- `UMToptimizer-4.1.2-portable.exe`: kurulum gerektirmeyen tek dosya.
 
 .NET kurulu olması gerekmez (self-contained). Windows 10 1809 ve üzeri, x64.
 Dosyalar imzalı değildir; Windows SmartScreen "bilinmeyen yayımcı" uyarısı gösterebilir ("Ek bilgi → Yine de çalıştır").
@@ -108,7 +108,7 @@ kütüphane ve platform davranışları [Context7](https://context7.com) üzerin
 | dotnet/wpf — *Using Fluent* (`/dotnet/wpf`) | `ThemeMode` API'si .NET 10'da hâlâ deneysel; `WPF0001` uyarısının `NoWarn` ile bastırılması belgeyle uyumlu ✓ |
 | AOSP ADB — *services.md / overview.md* | `host:track-devices` bağlantıyı kapatmaz, her değişimde 4 baytlık onaltılık uzunluk + liste gönderir; uygulamanın akış + 10 sn yoklama yaklaşımı bununla uyumlu ✓ |
 
-### Bu denetimde düzeltilenler (yayımlanmamış, `main` dalında)
+### Sürüm 4.1.2'de düzeltilenler
 
 | Önem | Bulgu | Düzeltme |
 |---|---|---|
@@ -122,6 +122,7 @@ kütüphane ve platform davranışları [Context7](https://context7.com) üzerin
 | Orta | `cmd power set-mode`: `1` pil tasarrufunu **açar**. Extra Boost tasarrufu açıyordu, Lite PS / Power Saving geçersiz `2` değerini kullanıyordu | Extra Boost → `0`, Lite PS ve Power Saving → `1` |
 | Orta | Agresif işareti yedeğe adımların **sonunda** yazılıyordu; profil yarıda kalırsa Teredo kapalı kalıp geri yüklemede açılmıyordu. Eski sürüm yedeğinde `Aggressive` alanı yoksa `$json.Aggressive = $true` hata veriyordu | İşaret Agresif adımlardan **önce** ve `Add-Member -Force` ile yazılır |
 | Orta | GitHub Actions eylemleri etikete (`@v4`) bağlıydı; etiket taşınırsa yayın derlemesine kod sokulabilirdi | `actions/checkout` v4.4.0, `actions/setup-dotnet` v4.3.1, `actions/upload-artifact` v4.6.2 tam commit SHA'sına sabitlendi |
+| — | Kaynakta öğretici yorumlar | Tüm yorumlar kaldırıldı: PowerShell/YAML `#` (94), C# `//` ve `///` (316), XAML/csproj `<!-- -->` (28), Inno Setup `;` (6). C# yorumları metin içeriğini (ham `"""` metinler, `@"…"`, URL'ler) bozmayan bir ayrıştırıcıyla silindi ve parantez/tırnak sayıları doğrulandı |
 
 Balanced profili bu yüzden 1.447 yerine **1.439** komut içerir (`CoreTests.Balanced_DuplicatesRemoved` güncellendi).
 PowerShell betik testleri (`tests\WindowsScript.Tests.ps1`) değişikliklerden sonra yeniden çalıştırıldı: **hepsi geçti**.
@@ -156,7 +157,7 @@ xUnit testleri bu makinede .NET SDK olmadığı için çalıştırılamadı; say
 
 ## Tasarım notları
 
-Kaynak koddaki `#` yorum satırları bu denetimde kaldırıldı. Yorumlarda anlatılan ve kodu değiştirecek kişinin bilmesi gereken kararlar burada:
+Sürüm 4.1.2'de kaynak koddaki tüm yorumlar (`#`, `//`, `///`, `<!-- -->`, `;`) kaldırıldı. Yorumlarda anlatılan ve kodu değiştirecek kişinin bilmesi gereken kararlar burada:
 
 - **Tek tablo, üç işlem.** Her kayıt defteri ayarı ve hizmet Windows betiğindeki tablolarda **bir kez** tanımlanır; uygulama, yedek ve geri yükleme aynı tablodan türetilir. Sütunlar: `Seviye (S=Standart, A=Agresif) | Yol | Ad | Değer`; tür değerden çıkarılır (`[int]`→DWord, `[string]`→String, `[byte[]]`→Binary).
 - **Kullanım:** uygulama betiği `-Mode Standard|Aggressive|Restore -Yes [-RestorePoint] [-AllowBitLocker] [-ReenableBitLocker] -LogPath … -UserSid …` ile çağırır; elle yönetici PowerShell'de `.\UMToptimizer-Windows.ps1` menüyü açar. Testler betiği nokta ile yükler (`. .\UMToptimizer-Windows.ps1`): yalnızca fonksiyonlar tanımlanır.
@@ -335,7 +336,7 @@ Sistemi değiştiren her komut `--yes` olmadan çalışmaz; yalnızca ne yapaca�
 
 ```powershell
 winget install Microsoft.DotNet.SDK.10 JRSoftware.InnoSetup   # bir kez
-.\build.ps1                    # test → publish → dist\UMToptimizer-Setup-4.1.1.exe + .sha256
+.\build.ps1                    # test → publish → dist\UMToptimizer-Setup-4.1.2.exe + .sha256
 .\build.ps1 -NoSetup           # Inno Setup olmadan: test → publish\UMToptimizer.exe
 ```
 

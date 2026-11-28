@@ -7,12 +7,10 @@ namespace UMToptimizer.UI;
 
 public enum NoticeKind { Info, Success, Warning, Error }
 
-/// <summary>Sayfanın üstünde görünen satır içi bildirim (hata penceresi yerine).</summary>
 public sealed record Notice(NoticeKind Kind, string Text);
 
 public enum AdbState { Missing, Waiting, Unauthorized, Connected }
 
-/// <summary>Pencere içi onay katmanı isteği. Varsayılan odak her zaman "Vazgeç"tedir.</summary>
 public sealed class ConfirmRequest(string title, string text, string yes)
 {
     public string Title { get; } = title;
@@ -21,7 +19,6 @@ public sealed class ConfirmRequest(string title, string text, string yes)
     internal TaskCompletionSource<bool> Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 }
 
-/// <summary>Görünüm modelinin dış dünyaya (ADB, PowerShell, disk) açılan tek kapısı; testlerde sahtesiyle değiştirilir.</summary>
 public class Backend
 {
     public virtual string? LocateAdb() => Adb.Refresh();
@@ -43,10 +40,6 @@ public class Backend
     public virtual void OpenFolder(string path) => Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { path } })?.Dispose();
 }
 
-/// <summary>
-/// Arayüzün tüm durumu ve eylemleri. Kural: hiçbir eylem dışarıya istisna sızdırmaz. Beklenen durumlar
-/// (<see cref="UserException"/>, iptal) sakin bir bildirim olur; beklenmeyenler günlüğe yazılır ve tek satırla bildirilir.
-/// </summary>
 public sealed partial class MainViewModel : Observable, IDisposable
 {
     private readonly Backend _backend;
@@ -90,8 +83,6 @@ public sealed partial class MainViewModel : Observable, IDisposable
         UpdateState();
     }
 
-    // ---------------- Komutlar ----------------
-
     public Command GoCommand { get; }
     public Command ApplyWindowsCommand { get; }
     public Command ApplyAndroidCommand { get; }
@@ -107,10 +98,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public Command ConfirmYesCommand { get; }
     public Command ConfirmNoCommand { get; }
 
-    // ---------------- Gezinme ve seçimler ----------------
-
     private int _page;
-    /// <summary>0 Genel bakış · 1 Windows · 2 Android · 3 Geri yükleme · 4 Debloat</summary>
     public int Page { get => _page; set => Set(ref _page, Math.Clamp(value, 0, 4)); }
 
     public IReadOnlyList<Profile> WindowsProfiles { get; }
@@ -140,8 +128,6 @@ public sealed partial class MainViewModel : Observable, IDisposable
     private bool _allowBitLocker;
     public bool AllowBitLocker { get => _allowBitLocker; set => Set(ref _allowBitLocker, value); }
 
-    // ---------------- Türetilmiş durum (tek yerden: UpdateState) ----------------
-
     private AdbState _adbState;
     public AdbState AdbState { get => _adbState; private set => Set(ref _adbState, value); }
     private string _adbTitle = "", _adbDetail = "", _deviceHint = "", _homeWindows = "", _homeAdb = "", _homeBackups = "", _restoreWindowsText = "";
@@ -160,16 +146,12 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public bool CanApplyAndroid { get => _canApplyAndroid; private set => Set(ref _canApplyAndroid, value); }
     public bool CanRestoreWindows { get => _canRestoreWindows; private set => Set(ref _canRestoreWindows, value); }
     public bool CanRestoreAndroid { get => _canRestoreAndroid; private set => Set(ref _canRestoreAndroid, value); }
-    /// <summary>Çalışan bir işlem yok (ADB indirme/seçme gibi her zaman yapılabilen eylemler için).</summary>
     public bool Idle { get => _idle; private set => Set(ref _idle, value); }
 
-    // Devre dışı düğmelerin ipucu: "neden basamıyorum?" sorusunun cevabı. Etkinse null (ipucu görünmez).
     private string? _applyAndroidWhy, _restoreWindowsWhy, _restoreAndroidWhy;
     public string? ApplyAndroidWhy { get => _applyAndroidWhy; private set => Set(ref _applyAndroidWhy, value); }
     public string? RestoreWindowsWhy { get => _restoreWindowsWhy; private set => Set(ref _restoreWindowsWhy, value); }
     public string? RestoreAndroidWhy { get => _restoreAndroidWhy; private set => Set(ref _restoreAndroidWhy, value); }
-
-    // ---------------- İşlem paneli, bildirim, onay ----------------
 
     private bool _isBusy, _activityVisible, _progressIndeterminate, _canCancel;
     public bool IsBusy { get => _isBusy; private set { if (Set(ref _isBusy, value)) Raise(nameof(TaskbarState)); } }
@@ -181,7 +163,6 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public string ActivityTitle { get => _activityTitle; private set => Set(ref _activityTitle, value); }
 
     private double _progress;
-    /// <summary>0..1</summary>
     public double Progress { get => _progress; private set => Set(ref _progress, value); }
 
     public TaskbarItemProgressState TaskbarState =>
@@ -193,13 +174,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
     private ConfirmRequest? _confirm;
     public ConfirmRequest? Confirm { get => _confirm; private set => Set(ref _confirm, value); }
 
-    /// <summary>Günlüğe eklenecek metin parçası (görünüm TextBox'a ekler). Tick() ile toplu gelir.</summary>
     public event Action<string>? LogAppended;
     public event Action? LogCleared;
 
-    // ---------------- Yaşam döngüsü ----------------
-
-    /// <summary>Arka plan izlemeyi başlatır. Hiçbir disk/süreç işi arayüz iş parçacığında yapılmaz.</summary>
     public void Start()
     {
         _ = ReloadAsync();
@@ -225,7 +202,6 @@ public sealed partial class MainViewModel : Observable, IDisposable
         Answer(false);
     }
 
-    /// <summary>Görünümün zamanlayıcısı çağırır: biriken günlük satırlarını ve ilerlemeyi tek seferde arayüze aktarır.</summary>
     public void Tick()
     {
         string? chunk = null;
@@ -240,7 +216,6 @@ public sealed partial class MainViewModel : Observable, IDisposable
         if (progress >= 0) { ProgressIndeterminate = false; Progress = Math.Clamp(progress, 0, 1); }
     }
 
-    /// <summary>Her iş parçacığından çağrılabilir; arayüze Tick() ile toplu yansır (1.500 satır = 1.500 arayüz güncellemesi olmasın).</summary>
     private void Log(string line) { lock (_pendingLog) _pendingLog.Append(line).Append('\n'); }
     private void ReportProgress(double value) { lock (_pendingLog) _pendingProgress = value; }
 
@@ -250,8 +225,6 @@ public sealed partial class MainViewModel : Observable, IDisposable
         if (_ui is null || SynchronizationContext.Current == _ui) action();
         else _ui.Post(_ => { if (!_life.IsCancellationRequested) Try(action); }, null);
     }
-
-    // ---------------- Durum ----------------
 
     private void OnDevices(string? adb, IReadOnlyList<AdbDevice> list)
     {
@@ -264,7 +237,6 @@ public sealed partial class MainViewModel : Observable, IDisposable
         UpdateState();
     }
 
-    /// <summary>Yedek listesi ve ADB konumu diskten arka planda okunur; yalnızca açılışta ve her işlemden sonra.</summary>
     private async Task ReloadAsync()
     {
         try
@@ -327,8 +299,6 @@ public sealed partial class MainViewModel : Observable, IDisposable
 
         UpdateDebloatState();
     }
-
-    // ---------------- Eylemler ----------------
 
     private async Task ApplyWindowsAsync()
     {
@@ -403,7 +373,6 @@ public sealed partial class MainViewModel : Observable, IDisposable
         return new(NoticeKind.Success, "ADB kuruldu. Telefonu USB ile bağlayabilirsin.");
     });
 
-    /// <summary>"Cihazı bağla": listeyi elle yeniler, gerekirse ADB sunucusunu yeniden başlatır ve ne bulduğunu söyler.</summary>
     private async Task ConnectDeviceAsync()
     {
         if (IsBusy || AdbMissing) return;
@@ -420,7 +389,6 @@ public sealed partial class MainViewModel : Observable, IDisposable
         if (found.Any(d => d.Ready)) ActivityVisible = false;
     }
 
-    /// <summary>Görünüm dosya seçiciyi gösterir, seçilen yolu buraya verir.</summary>
     public void UseAdb(string file) => Safe(async () =>
     {
         try
@@ -432,9 +400,6 @@ public sealed partial class MainViewModel : Observable, IDisposable
         await ReloadAsync();
     });
 
-    // ---------------- Ortak işlem çalıştırıcı ----------------
-
-    /// <summary>İşlem panelini açar, düğmeleri kilitler, sonucu bildirime çevirir. Başarılıysa true döner; asla istisna fırlatmaz.</summary>
     private async Task<bool> RunAsync(string title, bool cancellable, Func<CancellationToken, Task<Notice>> work)
     {
         if (IsBusy || _life.IsCancellationRequested) return false;
@@ -454,15 +419,12 @@ public sealed partial class MainViewModel : Observable, IDisposable
         var ok = false;
         try
         {
-            // İşin tamamı (süreç başlatma, dosya G/Ç, ayrıştırma, UAC bekleme) arka plan iş parçacığında çalışır;
-            // arayüz yalnızca Tick() ile toplu güncellenir ve hiçbir aşamada "Yanıt vermiyor" olmaz.
             result = await Task.Run(() => work(op.Token), op.Token);
             ok = true;
             ActivityTitle = title + " · tamamlandı";
         }
         catch (OperationCanceledException e)
         {
-            // Kullanıcı iptali ya da (Türkçe iletili) "yönetici izni verilmedi" türü vazgeçmeler: hata değil, bilgi.
             result = new(NoticeKind.Info, op.IsCancellationRequested ? "İşlem iptal edildi. O ana kadar yapılan değişiklikler yedekli." : e.Message);
             ActivityTitle = title + " · iptal edildi";
         }
@@ -485,10 +447,10 @@ public sealed partial class MainViewModel : Observable, IDisposable
             CanCancel = false;
             ProgressIndeterminate = false;
             if (ok) Progress = 1;
-            UpdateState(); // düğmeler, aşağıdaki adımlardan biri başarısız olsa bile yeniden açılır
+            UpdateState();
             try { Tick(); } catch (Exception e) { CrashLog.Write("Tick", e); }
         }
-        if (_life.IsCancellationRequested) return false; // pencere kapanıyor
+        if (_life.IsCancellationRequested) return false;
         Notice = result;
         UpdateState();
         await ReloadAsync();
@@ -498,7 +460,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
     private Task<bool> ConfirmAsync(string title, string text, string yes)
     {
         if (_life.IsCancellationRequested) return Task.FromResult(false);
-        Answer(false); // açık kalmış bir istek varsa kapat
+        Answer(false);
         var request = new ConfirmRequest(title, text, yes);
         Confirm = request;
         return request.Done.Task;
@@ -512,7 +474,6 @@ public sealed partial class MainViewModel : Observable, IDisposable
         request.Done.TrySetResult(value);
     }
 
-    /// <summary>Komut işleyicilerinin son güvenlik ağı: beklenmeyen istisna kullanıcıya pencere olarak değil, bildirim olarak gider.</summary>
     private async void Safe(Func<Task> action)
     {
         try { await action(); }
@@ -525,7 +486,6 @@ public sealed partial class MainViewModel : Observable, IDisposable
         catch (Exception e) { Report(e); }
     }
 
-    /// <summary>Uygulama düzeyindeki yakalanmamış istisnalar da buraya yönlendirilir.</summary>
     public void Report(Exception e)
     {
         CrashLog.Write("UI", e);
@@ -533,7 +493,6 @@ public sealed partial class MainViewModel : Observable, IDisposable
             Notice = new(NoticeKind.Error, "Beklenmeyen bir sorun oluştu. Uygulama çalışmaya devam ediyor; ayrıntı günlük klasörüne kaydedildi.");
     }
 
-    /// <summary>Progress&lt;T&gt; SynchronizationContext'e gönderir; burada gerek yok, değer zaten Tick() ile toplanıyor.</summary>
     private sealed class InlineProgress(Action<double> report) : IProgress<double>
     {
         public void Report(double value) => report(value);

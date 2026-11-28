@@ -9,7 +9,6 @@ namespace UMToptimizer.Tests;
 
 internal static class TestSetup
 {
-    /// <summary>Testler kullanıcının gerçek %LOCALAPPDATA%\UMToptimizer klasörüne asla dokunmaz.</summary>
     [ModuleInitializer]
     internal static void Init() => AppPaths.Root = Directory.CreateTempSubdirectory("umt-tests-").FullName;
 }
@@ -24,7 +23,7 @@ public sealed class ProfileTests
         var p = Profiles.Find(Platform.Android, id)!;
         Assert.NotEmpty(p.Commands);
         Assert.DoesNotContain(p.Commands, c => c.StartsWith("adb ", StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(p.Commands, c => c.Contains('\n') || c.Contains('\r')); // tek satır: betik bölünmez
+        Assert.DoesNotContain(p.Commands, c => c.Contains('\n') || c.Contains('\r'));
         Assert.Equal(p.Commands.Count, p.Commands.Distinct().Count());
     }
 
@@ -34,13 +33,13 @@ public sealed class ProfileTests
     [Theory]
     [InlineData("adb shell settings put global x 1", "settings put global x 1")]
     [InlineData("  adb shell setprop a b  ", "setprop a b")]
-    [InlineData("adb shell 'settings put global k \"{a:b}\"'", "settings put global k \"{a:b}\"")] // tamamı tırnaklı satır
-    [InlineData("adb shell setprop a ''", "setprop a ''")] // boş değer tırnakları korunur
+    [InlineData("adb shell 'settings put global k \"{a:b}\"'", "settings put global k \"{a:b}\"")]
+    [InlineData("adb shell setprop a ''", "setprop a ''")]
     public void Normalize_StripsPrefixAndWrappingQuotes(string line, string expected) => Assert.Equal(expected, Profile.Normalize(line));
 
     [Theory]
-    [InlineData(Platform.Windows, "balanced", "standard")]      // eski CLI adı
-    [InlineData(Platform.Windows, "performance", "aggressive")] // eski CLI adı
+    [InlineData(Platform.Windows, "balanced", "standard")]
+    [InlineData(Platform.Windows, "performance", "aggressive")]
     [InlineData(Platform.Android, "Extra Boost", "extra-boost")]
     [InlineData(Platform.Android, "extraboost", "extra-boost")]
     [InlineData(Platform.Android, "VULKAN", "vulkan")]
@@ -73,7 +72,7 @@ public sealed class DebloatTests
         Assert.Equal("Oem", jelly.List);
         Assert.Contains("Browser", jelly.Description);
         Assert.Equal(Removal.Unsafe, Debloat.Catalog["android.ext.shared"].Removal);
-        Assert.All(Debloat.Catalog.Keys, k => Assert.True(Debloat.IsSafePackage(k))); // adlar kabuğa tırnaksız gider
+        Assert.All(Debloat.Catalog.Keys, k => Assert.True(Debloat.IsSafePackage(k)));
     }
 
     [Fact]
@@ -146,7 +145,7 @@ public sealed class DebloatTests
         Assert.Empty(Debloat.History("NOSUCHDEVICE"));
         Assert.NotEqual(Debloat.HistoryFile("a:b"), Debloat.HistoryFile("a_b"));
         Json.Write(Debloat.HistoryFile("PHONE1"), new DebloatHistory { Serial = "OTHER", Removed = { ["com.a"] = DateTimeOffset.Now } });
-        Assert.Empty(Debloat.History("PHONE1")); // başka cihazın kaydı kullanılmaz
+        Assert.Empty(Debloat.History("PHONE1"));
         Json.Write(Debloat.HistoryFile("PHONE1"), new DebloatHistory { Serial = "PHONE1", Removed = { ["com.a"] = DateTimeOffset.Now, ["bad name"] = DateTimeOffset.Now } });
         Assert.Equal(["com.a"], Debloat.History("PHONE1").Keys);
     }
@@ -185,7 +184,7 @@ public sealed class AdbParsingTests
     [InlineData("R58M12ABCDE", true)]
     [InlineData("192.168.1.20:5555", true)]
     [InlineData("adb-ABC._adb-tls-connect._tcp", true)]
-    [InlineData("-s", false)]            // adb'ye seçenek olarak geçerdi
+    [InlineData("-s", false)]
     [InlineData("a b", false)]
     [InlineData("a;reboot", false)]
     [InlineData("", false)]
@@ -226,11 +225,11 @@ public sealed class AdbParsingTests
             runtime_native/usap_pool_enabled=false
             """.Replace("\r\n", "\n"));
         Assert.Equal("1.0", map["settings|global|window_animation_scale"]);
-        Assert.Equal("a=1,b=2", map["settings|global|battery_saver_constants"]); // değerdeki '=' korunur
-        Assert.Equal("", map["settings|global|empty_value"]);                     // boş değer ≠ yok
+        Assert.Equal("a=1,b=2", map["settings|global|battery_saver_constants"]);
+        Assert.Equal("", map["settings|global|empty_value"]);
         Assert.Equal("128", map["settings|system|screen_brightness"]);
         Assert.Equal("skiagl", map["prop||debug.hwui.renderer"]);
-        Assert.Equal("ends]]", map["prop||ro.weird"]);                            // yalnızca son ']' atılır
+        Assert.Equal("ends]]", map["prop||ro.weird"]);
         Assert.Equal("false", map["config|runtime_native|usap_pool_enabled"]);
     }
 }
@@ -248,14 +247,14 @@ public sealed class RestoreCommandTests
         => Assert.Equal(expected, Android.RestoreCommand(new(kind, ns, key, value)));
 
     [Theory]
-    [InlineData("settings", "global", "x; reboot", "1")]         // komut enjeksiyonu
+    [InlineData("settings", "global", "x; reboot", "1")]
     [InlineData("settings", "global", "$(rm -rf /sdcard)", "1")]
     [InlineData("settings", "glo`id`bal", "x", "1")]
     [InlineData("prop", "", "a|b", "1")]
     [InlineData("bilinmeyen", "", "a", "1")]
-    [InlineData("settings", "", "x", "1")]                       // ad alanı eksik
-    [InlineData("prop", "global", "x", "1")]                     // prop'ta ad alanı olmaz
-    [InlineData("settings", "global", "x", "1\nreboot")]         // çok satırlı değer betiği böler
+    [InlineData("settings", "", "x", "1")]
+    [InlineData("prop", "global", "x", "1")]
+    [InlineData("settings", "global", "x", "1\nreboot")]
     public void RestoreCommand_RejectsUnsafeInput(string kind, string ns, string key, string value)
         => Assert.Null(Android.RestoreCommand(new(kind, ns, key, value)));
 
@@ -291,7 +290,6 @@ public sealed class StorageTests
         Assert.Equal("1", Json.Read<AndroidSnapshot>(file)!.Values["settings|global|x"].Value);
     }
 
-    /// <summary>Elle bozulmuş yedek dosyaları arayüzü düşürmemeli: kullanılamayanlar sessizce atlanır.</summary>
     [Fact]
     public void AllSnapshots_SkipsBrokenFiles_AndNullFields()
     {
@@ -312,25 +310,24 @@ public sealed class SnapshotSafetyTests
 {
     private static Dictionary<string, string> Read(string output) => Android.ParseCurrent(output.Replace("\r\n", "\n"));
 
-    /// <summary>Eksik okuma, var olan ayarları "önceden yoktu" diye kaydettirir; geri yükleme onları silerdi.</summary>
     [Fact]
     public void IsCompleteRead_RequiresEverySettingsSectionAndProps()
     {
         const string full = "@@global\na=1\n@@system\nb=2\n@@secure\nc=3\n@@prop\n[ro.x]: [y]\n@@config\n@@done";
-        Assert.True(Android.IsCompleteRead(Read(full)));                                   // device_config boş olabilir (eski Android)
-        Assert.False(Android.IsCompleteRead(Read(full.Replace("c=3\n", ""))));             // secure boş döndü
-        Assert.False(Android.IsCompleteRead(Read(full.Replace("c=3", "Exception occurred while executing 'list'")))); // hata satırı
-        Assert.False(Android.IsCompleteRead(Read(full.Replace("[ro.x]: [y]\n", ""))));     // getprop boş
+        Assert.True(Android.IsCompleteRead(Read(full)));
+        Assert.False(Android.IsCompleteRead(Read(full.Replace("c=3\n", ""))));
+        Assert.False(Android.IsCompleteRead(Read(full.Replace("c=3", "Exception occurred while executing 'list'"))));
+        Assert.False(Android.IsCompleteRead(Read(full.Replace("[ro.x]: [y]\n", ""))));
         Assert.False(Android.IsCompleteRead(Read("@@done")));
     }
 
     [Fact]
     public void SnapshotFile_IsInjective_ButKeepsLegacyNameForPlainSerials()
     {
-        Assert.Equal("R58M12ABC.json", Path.GetFileName(Android.SnapshotFile("R58M12ABC"))); // eski sürümle aynı
+        Assert.Equal("R58M12ABC.json", Path.GetFileName(Android.SnapshotFile("R58M12ABC")));
         var a = Android.SnapshotFile("a:b");
         var b = Android.SnapshotFile("a_b");
-        Assert.NotEqual(a, b);                                                              // eskiden ikisi de "a_b.json" idi
+        Assert.NotEqual(a, b);
         Assert.StartsWith(AppPaths.Snapshots, a);
         Assert.DoesNotContain(':', Path.GetFileName(a));
     }
@@ -353,7 +350,6 @@ public sealed class SnapshotSafetyTests
 
 public sealed class UserStepsTests
 {
-    /// <summary>Geçici dosya temizliği: eskiler silinir, yeniler ve junction hedefleri korunur.</summary>
     [Fact]
     public void CleanTemp_DeletesOldFiles_KeepsRecentOnes_AndNeverFollowsJunctions()
     {
@@ -386,14 +382,13 @@ public sealed class UserStepsTests
             Assert.False(File.Exists(stale));
             Assert.False(File.Exists(staleDeep));
             Assert.False(File.Exists(readOnly));
-            Assert.True(File.Exists(fresh));     // son 24 saatte değişen dosya korunur
-            Assert.True(File.Exists(precious));  // junction hedefi DURUYOR
-            Assert.True(Directory.Exists(link)); // bağlantıya dokunulmadı
+            Assert.True(File.Exists(fresh));
+            Assert.True(File.Exists(precious));
+            Assert.True(Directory.Exists(link));
 
-            // Kökün kendisi bir bağlantıysa hiçbir şey yapılmaz.
             Assert.Equal(0, UserSteps.CleanTemp(link, TimeSpan.Zero));
             Assert.True(File.Exists(precious));
-            Directory.Delete(link); // yalnızca bağlantıyı kaldırır
+            Directory.Delete(link);
         }
         finally { Directory.Delete(root, true); }
     }
@@ -401,18 +396,16 @@ public sealed class UserStepsTests
     [Fact]
     public void CleanTemp_IgnoresMissingFolder() =>
         Assert.Equal(0, UserSteps.CleanTemp(Path.Combine(AppPaths.Root, "yok-boyle-klasor"), TimeSpan.Zero));
-    // Sürücü kökü koruması (DirectoryInfo.Parent == null) bilerek test edilmiyor: yanlış çıkarsa test diski silerdi.
 }
 
 public sealed class CliTests
 {
-    /// <summary>Eski hata: "--serial ABC" değeri konum argümanı sayılıyor, komut eşleşmiyor ve yardım basılıyordu.</summary>
     [Fact]
     public void Parse_SerialValue_IsNotPositional()
     {
         var p = Cli.Parse(["android", "apply", "Balanced", "--serial", "R58M12", "--YES"]);
         Assert.Equal(["android", "apply", "balanced"], p.Positional);
-        Assert.Equal("R58M12", p.Options["--serial"]); // seri numarasının harf büyüklüğü korunur
+        Assert.Equal("R58M12", p.Options["--serial"]);
         Assert.Contains("--yes", p.Flags);
     }
 
@@ -423,7 +416,7 @@ public sealed class CliTests
     public async Task Apply_WithSerial_ReachesTheCommand_AndAsksForYes()
     {
         var (code, _, err) = await Run("android", "apply", "balanced", "--serial", "R58M12");
-        Assert.Equal(1, code);              // 2 = "komut tanınmadı"; 1 = komut bulundu, onay bekliyor
+        Assert.Equal(1, code);
         Assert.Contains("--yes", err);
     }
 
@@ -472,14 +465,13 @@ public sealed class WindowsScriptTests
     [Fact]
     public void ElevatedCommand_PinsHash_AndNeverEmbedsRawValues()
     {
-        // Yol hem düz hem "akıllı" tırnak içeriyor: PowerShell ikisini de tırnak sayar. Değerler Base64 gömülmeli.
         const string path = "C:\\Users\\o'neil’;calc;‘\\a.ps1";
         var cmd = WindowsTweaks.ElevatedCommand(path, "x", "Standard", @"C:\ProgramData\UMToptimizer\logs\l.log", new(true));
         Assert.DoesNotContain("neil", cmd);
         Assert.DoesNotContain("calc", cmd);
         Assert.DoesNotContain('’', cmd);
         Assert.Contains(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(path)), cmd);
-        Assert.Contains("2D711642B726B04401627CA9FBAC32F5C8530FB1903CC4DB02258717921A4881", cmd); // SHA-256("x")
+        Assert.Contains("2D711642B726B04401627CA9FBAC32F5C8530FB1903CC4DB02258717921A4881", cmd);
         Assert.Contains("-RestorePoint", cmd);
         Assert.DoesNotContain("-AllowBitLocker", cmd);
     }
@@ -488,14 +480,10 @@ public sealed class WindowsScriptTests
     public async Task RunAsync_RejectsUnknownMode() =>
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => WindowsTweaks.RunAsync("Evil'; calc", new()));
 
-    /// <summary>
-    /// Gerçek uçtan uca kontrol: doğru betik → özet eşleşir, betik çalışır (yönetici olmadığı için 1 ile çıkar);
-    /// kurcalanmış betik → 3 ile çıkar ve HİÇ çalışmaz. Yönetici olarak çalıştırılırsa sistem değişmesin diye atlanır.
-    /// </summary>
     [Theory]
     [InlineData(false, 1, "umt-test-")]
     [InlineData(true, 3, "umt-test-")]
-    [InlineData(false, 1, "umt-o'neil’s ‘test’-")] // tırnaklı klasör adı: komut bozulmamalı, enjeksiyon olmamalı
+    [InlineData(false, 1, "umt-o'neil’s ‘test’-")]
     public void ElevatedCommand_RejectsTamperedScript(bool tamper, int expectedExit, string prefix)
     {
         if (IsElevated) return;

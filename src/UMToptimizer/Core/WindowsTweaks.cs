@@ -11,10 +11,8 @@ namespace UMToptimizer.Core;
 
 public sealed record WindowsOptions(bool RestorePoint = true, bool AllowBitLocker = false, bool ReenableBitLocker = false);
 
-/// <summary>Kayıtlı Windows yedeğinin özeti (dosya yoksa null).</summary>
 public sealed record WindowsBackupInfo(DateTime Date, bool HadBitLocker);
 
-/// <summary>Gömülü PowerShell betiğini yönetici olarak, gizli pencerede çalıştırır ve günlüğünü canlı izler.</summary>
 public static class WindowsTweaks
 {
     public static readonly IReadOnlyList<string> Modes = ["Standard", "Aggressive", "Restore"];
@@ -26,10 +24,8 @@ public static class WindowsTweaks
         return res.ReadToEnd();
     });
 
-    /// <summary>Gömülü betik metni (BOM'suz).</summary>
     public static string Script => ScriptText.Value;
 
-    /// <summary>Yedek dosyasını okur. Dosya yoksa/okunamıyorsa null; asla istisna fırlatmaz.</summary>
     public static WindowsBackupInfo? ReadBackupInfo()
     {
         try
@@ -43,13 +39,12 @@ public static class WindowsTweaks
                 hadBitLocker = doc.RootElement.ValueKind == JsonValueKind.Object
                     && doc.RootElement.TryGetProperty("BitLockerWasOn", out var b) && b.ValueKind == JsonValueKind.True;
             }
-            catch (JsonException) { /* bozuk yedek: tarih yine gösterilir, betik kendi doğrulamasını yapar */ }
+            catch (JsonException) { }
             return new(file.LastWriteTime, hadBitLocker);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
     }
 
-    /// <param name="mode">Standard | Aggressive | Restore</param>
     public static async Task RunAsync(string mode, WindowsOptions o, Action<string>? log = null, CancellationToken ct = default)
     {
         if (!Modes.Contains(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
@@ -64,14 +59,11 @@ public static class WindowsTweaks
         try
         {
             var text = Script;
-            // Windows PowerShell 5.1 BOM'suz dosyayı ANSI okur → Türkçe karakterler bozulur. BOM ile yaz.
             await File.WriteAllTextAsync(script, text, new UTF8Encoding(true), ct).ConfigureAwait(false);
 
             var psi = new ProcessStartInfo(powershell)
             {
                 UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden,
-                // GÜVENLİK: çalışma klasörü kullanıcının yazabildiği TEMP olmamalı; yükseltilmiş süreç oradan
-                // yalın adla bir program başlatırsa (Start-Process) araya sokulmuş bir exe yönetici olarak çalışırdı.
                 WorkingDirectory = Environment.SystemDirectory,
             };
             foreach (var a in (string[])["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ElevatedCommand(script, text, mode, logFile, o)])
@@ -80,10 +72,9 @@ public static class WindowsTweaks
             Process p;
             try
             {
-                // ShellExecuteEx, UAC penceresi yanıtlanana kadar dönmez; arayüz iş parçacığını kilitlemesin.
                 p = await Task.Run(() => Process.Start(psi), ct).ConfigureAwait(false) ?? throw new UserException("PowerShell başlatılamadı.");
             }
-            catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) // ERROR_CANCELLED: UAC'de Hayır
+            catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
             {
                 throw new OperationCanceledException("Yönetici izni verilmedi; hiçbir değişiklik yapılmadı.", ex);
             }
@@ -92,7 +83,6 @@ public static class WindowsTweaks
                 throw new UserException("Yönetici olarak çalıştırma başlatılamadı; hiçbir değişiklik yapılmadı.", ex);
             }
 
-            // Buradan sonra betik çalışmış olabilir: hiçbir hata iletisi "değişiklik yapılmadı" DEMEZ.
             const string unknown = "Windows profilinin sonucu okunamadı. Ayrıntılar günlük klasöründe; yapılan değişiklikleri Geri yükleme'den geri alabilirsin.";
             int exit;
             using (p)
@@ -116,20 +106,10 @@ public static class WindowsTweaks
         finally
         {
             try { Directory.Delete(dir, true); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* geçici klasör sonra temizlenir */ }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
     }
 
-    /// <summary>
-    /// GÜVENLİK (TOCTOU): betik kullanıcının yazabildiği %TEMP%'e yazılıyor. Dosyayı doğrudan "-File" ile çalıştırmak,
-    /// UAC onayı ile çalışma arasında başka bir sürecin dosyayı değiştirmesine izin verirdi. Bunun yerine yükseltilmiş
-    /// PowerShell metni BELLEĞE okur, SHA-256 özetini buraya gömülü özetle karşılaştırır ve yalnızca eşleşirse
-    /// bellekteki metni çalıştırır. Kontrol ile çalıştırma arasında dosyaya bir daha bakılmaz.
-    ///
-    /// GÜVENLİK (enjeksiyon): yol ve diğer değişken değerler komut metnine tırnak içinde DEĞİL, Base64 olarak gömülür.
-    /// PowerShell düz tırnağın yanında U+2018/2019/201A/201B karakterlerini de tırnak sayar; kullanıcı adı ya da TEMP
-    /// yolu bunlardan birini içerirse tırnak kaçışlama yetmez ve özet denetiminden ÖNCE komut çalıştırılabilirdi.
-    /// </summary>
     public static string ElevatedCommand(string scriptPath, string text, string mode, string logFile, WindowsOptions o)
     {
         static string B(string s) => $"([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{Convert.ToBase64String(Encoding.UTF8.GetBytes(s))}')))";
@@ -141,7 +121,6 @@ public static class WindowsTweaks
                $"if($h -ne '{hash}'){{exit 3}};& ([scriptblock]::Create($c)) {args};exit $LASTEXITCODE";
     }
 
-    /// <summary>Yükseltilmiş süreç stdout'u paylaşamaz; bunun yerine yazdığı günlük dosyası satır satır takip edilir.</summary>
     private static async Task TailAsync(string file, Process p, Action<string>? log, CancellationToken ct)
     {
         long pos = 0;
@@ -175,7 +154,7 @@ public static class WindowsTweaks
                     }
                 }
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* günlük o an kilitli; sonraki turda okunur */ }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             if (exited) break;
             await Task.WhenAny(exit, Task.Delay(250, ct)).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
@@ -185,12 +164,6 @@ public static class WindowsTweaks
     }
 }
 
-/// <summary>
-/// Windows profilinin kullanıcıya ait klasörlerdeki adımları. Yükseltilmiş betik yerine BURADA, kullanıcının kendi
-/// yetkisiyle yapılır: yönetici bir süreç kullanıcının yazabildiği klasörde dosya silerse/izin değiştirirse, araya
-/// konmuş bir bağlantı (junction) üzerinden başka klasörlere zarar verilebilir. Kendi yetkisiyle çalışan kod,
-/// kullanıcının zaten yapabildiğinden fazlasını yapamaz. Bu adımların hiçbiri profili başarısız saymaz.
-/// </summary>
 public static class UserSteps
 {
     public static async Task RunAsync(Action<string>? log, CancellationToken ct)
@@ -218,11 +191,6 @@ public static class UserSteps
         catch (Exception e) { CrashLog.Write("UserSteps.StoreDb", e); }
     }
 
-    /// <summary>
-    /// Klasördeki, <paramref name="olderThan"/> süresinden eski dosyaları siler; silinen dosya sayısını döner.
-    /// Bağlantıların (junction/symlink) içine GİRMEZ ve onlara dokunmaz. Kök bir bağlantıysa ya da sürücü köküyse
-    /// hiçbir şey yapmaz. Yeni dosyalar korunur: çalışan programların o an kullandığı geçici dosyalar bozulmasın.
-    /// </summary>
     internal static int CleanTemp(string root, TimeSpan olderThan, CancellationToken ct = default)
     {
         var info = new DirectoryInfo(root);
@@ -245,7 +213,7 @@ public static class UserSteps
                 if (entry is DirectoryInfo sub)
                 {
                     deleted += Clean(sub, cutoffUtc, ct);
-                    if (sub.LastWriteTimeUtc < cutoffUtc) sub.Delete(); // özyinelemesiz: boş değilse başarısız olur ve kalır
+                    if (sub.LastWriteTimeUtc < cutoffUtc) sub.Delete();
                 }
                 else if (entry.LastWriteTimeUtc < cutoffUtc)
                 {
@@ -254,7 +222,7 @@ public static class UserSteps
                     deleted++;
                 }
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* kullanımda: atla */ }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
         return deleted;
     }
