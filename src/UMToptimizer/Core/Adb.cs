@@ -137,6 +137,12 @@ public static partial class Adb
             try { ZipFile.ExtractToDirectory(zip, work); }
             catch (Exception e) when (e is InvalidDataException or IOException) { throw new UserException("İndirilen ADB paketi bozuk çıktı. Tekrar dene.", e); }
             if (!File.Exists(IOPath.Combine(fresh, "adb.exe"))) throw new UserException("İndirilen pakette adb.exe yok. Tekrar dene.");
+            // adb.exe'nin yanında yüklenen DLL'ler ve diğer araçlar da aynı yayıncıyla imzalı olmalı.
+            var unsigned = Directory.EnumerateFiles(fresh, "*", SearchOption.AllDirectories)
+                .Where(f => IOPath.GetExtension(f).ToLowerInvariant() is ".exe" or ".dll")
+                .FirstOrDefault(f => !Authenticode.IsSignedBy(f, "Google LLC"));
+            if (unsigned is not null)
+                throw new UserException($"İndirilen ADB paketindeki {IOPath.GetFileName(unsigned)} imzası doğrulanamadı (Google LLC değil); güvenlik için kurulmadı.");
 
             try
             {

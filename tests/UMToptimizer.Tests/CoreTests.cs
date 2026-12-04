@@ -617,3 +617,120 @@ public sealed class WindowsScriptTests
         finally { Directory.Delete(dir, true); }
     }
 }
+
+public sealed class WindowsRestoreTests
+{
+    [Fact]
+    public void ReadBackupInfo_FindsPerUserBackup_WhenMachineBackupIsMissing()
+    {
+        var dir = Directory.CreateTempSubdirectory("umt-winbak-").FullName;
+        try
+        {
+            Assert.Null(WindowsTweaks.ReadBackupInfo(dir, "S-1-5-21-1-2-3-1001"));
+
+            File.WriteAllText(Path.Combine(dir, "user-S-1-5-21-1-2-3-1001.json"), """{"Registry":[]}""");
+            var info = WindowsTweaks.ReadBackupInfo(dir, "S-1-5-21-1-2-3-1001");
+            Assert.NotNull(info);
+            Assert.False(info.HadBitLocker);
+            Assert.Null(WindowsTweaks.ReadBackupInfo(dir, "S-1-5-21-9-9-9-1002"));
+
+            File.WriteAllText(Path.Combine(dir, "backup.json"), """{"Registry":[],"BitLockerWasOn":true}""");
+            Assert.True(WindowsTweaks.ReadBackupInfo(dir, "S-1-5-21-9-9-9-1002")?.HadBitLocker);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void ExitError_PartialRestore_SaysBackupWasKept()
+    {
+        Assert.Null(WindowsTweaks.ExitError(0));
+        Assert.IsType<OperationCanceledException>(WindowsTweaks.ExitError(2));
+        var e = Assert.IsType<UserException>(WindowsTweaks.ExitError(4));
+        Assert.Contains("Yedek silinmedi", e.Message);
+        Assert.Contains("tamamlanamadı", WindowsTweaks.ExitError(1)!.Message);
+    }
+
+    [Fact]
+    public void ReinstallPlan_UsesOnlyKnownIds_AndNeverPassesBackupTextToWinget()
+    {
+        var plan = AppReinstall.Plan(["Microsoft.BingNews", "microsoft.bingnews", "OneDrive", "Edge", "--source evil", "Microsoft.Unknown"]);
+
+        Assert.Equal(["Microsoft.BingNews", "OneDrive", "Edge"], plan.Select(s => s.Name));
+        Assert.Equal(["install", "--id", "9WZDNCRFHVFW", "--source", "msstore"], plan[0].Args.Take(5));
+        Assert.Equal(["install", "--id", "Microsoft.OneDrive", "--source", "winget"], plan[1].Args.Take(5));
+        Assert.Equal("Microsoft.Edge", plan[2].Args[2]);
+        Assert.DoesNotContain(plan.SelectMany(s => s.Args), a => a.Contains("evil") || a.Contains("Unknown"));
+    }
+
+    [Theory]
+    [InlineData("""{"Registry":[],"RemovedApps":["Microsoft.Todos",5,"Edge"]}""", 2)]
+    [InlineData("""{"Registry":[]}""", 0)]
+    [InlineData("""{"RemovedApps":"Edge"}""", 0)]
+    [InlineData("bozuk {", 0)]
+    public void ReadRemoved_ToleratesOldOrCorruptBackups(string json, int expected)
+    {
+        var file = Path.Combine(Directory.CreateTempSubdirectory("umt-removed-").FullName, "backup.json");
+        try
+        {
+            File.WriteAllText(file, json);
+            Assert.Equal(expected, AppReinstall.ReadRemoved(file).Count);
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(file)!, true); }
+    }
+
+    [Fact]
+    public void EveryAppTheScriptRemoves_CanBeReinstalled()
+    {
+        var script = WindowsTweaks.Script;
+        var start = script.IndexOf("$OptionalApps =", StringComparison.Ordinal);
+        var end = script.IndexOf("function ", start, StringComparison.Ordinal);
+        var removeCalls = System.Text.RegularExpressions.Regex.Matches(script, @"Remove-Apps '([^']+)'").Select(m => m.Groups[1].Value);
+        var names = System.Text.RegularExpressions.Regex.Matches(script[start..end], "'([^']+)'").Select(m => m.Groups[1].Value).Concat(removeCalls).ToList();
+
+        Assert.True(names.Count >= 10);
+        Assert.All(names, n => Assert.True(AppReinstall.StoreIds.ContainsKey(n), $"{n} için Store kimliği yok: geri yüklemede kurulamaz"));
+    }
+}
+
+public sealed class AuthenticodeTests
+{
+    private static readonly string DotnetExe = Environment.ProcessPath is { } p && Path.GetFileName(p).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase)
+        ? p : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet", "dotnet.exe");
+
+    [Fact]
+    public void IsSignedBy_AcceptsOnlyTheExpectedPublisher()
+    {
+        Assert.True(File.Exists(DotnetExe), "dotnet.exe bulunamadı (ön koşul)");
+        Assert.True(Authenticode.IsSignedBy(DotnetExe, ".NET"));
+        Assert.False(Authenticode.IsSignedBy(DotnetExe, ShutUp10.Publisher));
+        Assert.False(Authenticode.IsSignedBy(DotnetExe, ".NE"));
+    }
+
+    [Fact]
+    public void IsSignedBy_RejectsUnsignedTamperedAndMissingFiles()
+    {
+        var dir = Directory.CreateTempSubdirectory("umt-sig-").FullName;
+        try
+        {
+            var unsigned = Path.Combine(dir, "OOSU10.exe");
+            File.WriteAllBytes(unsigned, [0x4D, 0x5A, 0, 0]);
+            Assert.False(Authenticode.IsSignedBy(unsigned, ShutUp10.Publisher));
+
+            var tampered = Path.Combine(dir, "tampered.exe");
+            var bytes = File.ReadAllBytes(DotnetExe);
+            bytes[bytes.Length / 3] ^= 0xFF;
+            File.WriteAllBytes(tampered, bytes);
+            Assert.False(Authenticode.IsSignedBy(tampered, ".NET"));
+
+            Assert.False(Authenticode.IsSignedBy(Path.Combine(dir, "yok.exe"), ".NET"));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void ShutUp10_DownloadsOnlyFromTheOfficialHttpsAddress()
+    {
+        Assert.Equal("https://dl5.oo-software.com/files/ooshutup10/OOSU10.exe", ShutUp10.Url);
+        Assert.StartsWith(AppPaths.Root, ShutUp10.ExePath);
+    }
+}
