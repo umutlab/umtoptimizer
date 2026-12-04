@@ -23,7 +23,7 @@ public sealed class DebloatHistory
 
 public static partial class Debloat
 {
-    [GeneratedRegex(@"^[A-Za-z0-9_.]{1,255}$")] private static partial Regex PackageRx();
+    [GeneratedRegex(@"^[A-Za-z0-9_.]{1,255}\z")] private static partial Regex PackageRx();
 
     public static bool IsSafePackage(string? name) => name is not null && PackageRx().IsMatch(name);
 
@@ -98,7 +98,7 @@ public static partial class Debloat
         if (list.Count == 0) throw new UserException("Hiç paket seçilmedi.");
         if (!list.All(IsSafePackage)) throw new UserException("Geçersiz paket adı; hiçbir değişiklik yapılmadı.");
 
-        var mark = "@@" + Random.Shared.Next().ToString("x8");
+        var mark = Adb.NewMarker();
         var script = new StringBuilder();
         for (var i = 0; i < list.Count; i++)
             script.Append($"r=$({Command(list[i], restore)} </dev/null 2>&1 | tr '\\n' ' '); echo \"{mark}:{i}:$r\"\n");

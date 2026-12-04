@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Security.Principal;
@@ -121,6 +121,7 @@ public sealed class DebloatTests
     [InlineData("com.a b", false)]
     [InlineData("-k", false)]
     [InlineData("com.a$(id)", false)]
+    [InlineData("com.a\n", false)]
     public void IsSafePackage_AllowsOnlyPackageCharacters(string? name, bool safe) => Assert.Equal(safe, Debloat.IsSafePackage(name));
 
     [Theory]
@@ -195,6 +196,7 @@ public sealed class AdbParsingTests
     [InlineData("-s", false)]
     [InlineData("a b", false)]
     [InlineData("a;reboot", false)]
+    [InlineData("abc\n", false)]
     [InlineData("", false)]
     [InlineData(null, false)]
     public void IsSafeSerial_AllowsOnlyPlainTokens(string? serial, bool expected) => Assert.Equal(expected, Adb.IsSafeSerial(serial));
@@ -432,6 +434,17 @@ public sealed class SnapshotSafetyTests
     }
 
     [Fact]
+    public void IsCompleteRead_WhenProfileChangesDeviceConfig_RequiresConfigList()
+    {
+        const string noConfig = "@@global\na=1\n@@system\nb=2\n@@secure\nc=3\n@@prop\n[ro.x]: [y]\n@@config\nException occurred\n@@done";
+        const string withConfig = "@@global\na=1\n@@system\nb=2\n@@secure\nc=3\n@@prop\n[ro.x]: [y]\n@@config\ngame_overlay/x=1\n@@done";
+        // device_config okunamadıysa ayarlar "yoktu" sanılır ve geri yüklemede silinirdi.
+        Assert.False(Android.IsCompleteRead(Read(noConfig), needsConfig: true));
+        Assert.True(Android.IsCompleteRead(Read(noConfig), needsConfig: false));
+        Assert.True(Android.IsCompleteRead(Read(withConfig), needsConfig: true));
+    }
+
+    [Fact]
     public void SnapshotFile_IsInjective_ButKeepsLegacyNameForPlainSerials()
     {
         Assert.Equal("R58M12ABC.json", Path.GetFileName(Android.SnapshotFile("R58M12ABC")));
@@ -651,6 +664,14 @@ public sealed class WindowsRestoreTests
     }
 
     [Fact]
+    public void ExitError_ApplyWithFailures_IsReportedNotSilentSuccess()
+    {
+        var e = Assert.IsType<UserException>(WindowsTweaks.ExitError(WindowsTweaks.AppliedWithErrors));
+        Assert.Contains("hatayla", e.Message);
+        Assert.Contains("Geri yükleme", e.Message);
+    }
+
+    [Fact]
     public void ReinstallPlan_UsesOnlyKnownIds_AndNeverPassesBackupTextToWinget()
     {
         var plan = AppReinstall.Plan(["Microsoft.BingNews", "microsoft.bingnews", "OneDrive", "Edge", "--source evil", "Microsoft.Unknown"]);
@@ -732,5 +753,41 @@ public sealed class AuthenticodeTests
     {
         Assert.Equal("https://dl5.oo-software.com/files/ooshutup10/OOSU10.exe", ShutUp10.Url);
         Assert.StartsWith(AppPaths.Root, ShutUp10.ExePath);
+    }
+}
+
+public sealed class SnapshotRobustnessTests
+{
+    [Fact]
+    public void LoadSnapshot_WithDuplicateEntries_DoesNotCrash_AndKeepsOneValue()
+    {
+        const string serial = "dup-test-serial";
+        var file = Android.SnapshotFile(serial);
+        File.WriteAllText(file, """
+            {"Version":2,"Serial":"dup-test-serial","Profiles":[],"Values":{
+              "a":{"Kind":"setting","Ns":"global","Key":"x","Value":"1"},
+              "b":{"Kind":"setting","Ns":"global","Key":"x","Value":"2"}}}
+            """);
+        try
+        {
+            var snap = Android.LoadSnapshot(serial);
+            Assert.NotNull(snap);
+            Assert.Single(snap.Values);
+        }
+        finally { File.Delete(file); }
+    }
+}
+
+public sealed class TerminalOutputTests
+{
+    [Fact]
+    public void ForTerminal_StripsEscapeSequences_KeepsTextAndNewlines()
+    {
+        var cleaned = Cli.ForTerminal("ok\u001b]0;pwned\u0007\u009b31m\nsatır\tson");
+        Assert.DoesNotContain('\u001b', cleaned);
+        Assert.DoesNotContain('\u0007', cleaned);
+        Assert.DoesNotContain('\u009b', cleaned);
+        Assert.Contains("\nsatır\tson", cleaned);
+        Assert.StartsWith("ok", cleaned);
     }
 }

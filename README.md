@@ -85,8 +85,8 @@
 
 | Profil | İçerik | Dikkat |
 |---|---|---|
-| **Standart** (önerilen) | Chris Titus **WinUtil "Standard"** ön ayarının tamamı: etkinlik geçmişi, tüketici özellikleri, otomatik klasör türü algılama, WPBT, konum, telemetri, Teslim İyileştirme, Disk Temizleme, geçici dosyalar, görev çubuğunda "Görevi sonlandır", geri yükleme noktası sıklığı. Hizmetler (DiagTrack, WerSvc, lfsvc, MapsBroker…) WinUtil değerlerine alınır. | Geçici dosyalar ve Windows bileşen önbelleği geri getirilemez. BitLocker yalnızca ayrıca izin verirseniz kapatılır. |
-| **Agresif** | Standart + **WinUtil "Advanced"** ön ayarı (Mağaza araması, klasik sağ tık menüsü, Pencere öğeleri, OneDrive, Windows AI/Recall) + hazırda bekletme, IPv6/Teredo, ayrılmış depolama, Edge/Brave politikaları, isteğe bağlı uygulamalar, Adobe hosts engelleme listesi. | Kaldırılan uygulamalar geri yüklemede winget/Microsoft Store ile yeniden kurulur (internet gerekir). |
+| **Standart** (önerilen) | Chris Titus **WinUtil "Standard"** ön ayarının tamamı: etkinlik geçmişi, tüketici özellikleri, otomatik klasör türü algılama, WPBT, konum, telemetri, Teslim İyileştirme, Disk Temizleme, geçici dosyalar, görev çubuğunda "Görevi sonlandır", geri yükleme noktası sıklığı. Hizmetler (DiagTrack, WerSvc, lfsvc, MapsBroker…) WinUtil değerlerine alınır. | Geçici dosyalar, Disk Temizleme'nin sildikleri (Geri Dönüşüm Kutusu, önceki Windows kurulumu) ve Windows bileşen önbelleği geri getirilemez. DISM, WinUtil'den farklı olarak `/ResetBase` olmadan çalışır (yüklü güncellemeler kaldırılabilir kalır). BitLocker yalnızca ayrıca izin verirseniz kapatılır. |
+| **Agresif** | Standart + **WinUtil "Advanced"** ön ayarı (Mağaza araması, klasik sağ tık menüsü, Pencere öğeleri, OneDrive, Windows AI/Recall) + hazırda bekletme, IPv6/Teredo, ayrılmış depolama, Edge/Brave politikaları, isteğe bağlı uygulamalar, Adobe hosts engelleme listesi. | Kaldırılan uygulamalar geri yüklemede winget/Microsoft Store ile, geri yüklemeyi yapan kullanıcı için yeniden kurulur (internet gerekir). Edge kaldırılırken profil (yer imleri, parolalar) silinmez. |
 
 **O&O ShutUp10++:** Windows sayfasındaki **"O&O ShutUp10++ indir ve çalıştır"** düğmesi aracı `https://dl5.oo-software.com/files/ooshutup10/OOSU10.exe` adresinden arka planda indirir, Authenticode imzasının **O&O Software GmbH**'ye ait olduğunu doğrular ve açar. İmza doğrulanamazsa dosya çalıştırılmaz.
 
@@ -151,9 +151,11 @@ Paket açıklamaları ve güvenlik düzeyleri [Universal Android Debloater Next 
 ## Geri yükleme
 
 - **Windows:** Yedek yalnızca betikteki ayar tablosunda tanımlı kayıt defteri değerlerini ve hizmetleri geri yükleyebilir. Yedekte bulunan başka bir anahtar yazılmaz, atlanır ve günlüğe kaydedilir.
-- **Android:** Her cihaz için ayrı yedek tutulur. Geri yükleme için cihaz bağlı ve yetkili olmalıdır. Atlanan girdiler saklanır; yalnızca geri yüklenen ayarların yedeği silinir.
+- **Android:** Her cihaz için ayrı yedek tutulur. Geri yükleme için cihaz bağlı ve yetkili olmalıdır. Geri yüklenemeyen ayarlar yedekte kalır (tekrar denenebilir); izin listesine uymayan (kurcalanmış) girdiler günlüğe yazılıp yedekten çıkarılır; güvenle geri yazılamayan gerçek değerler yedekte saklanır.
 - **BitLocker:** Profil BitLocker'ı kapattıysa geri yükleme isteğe bağlı olarak yeniden açar. Önce TPM koruyucusu, sonra yeni bir kurtarma anahtarı eklenir. Anahtarın kimliği günlüğe yazılır; anahtarı hemen **Ayarlar → Gizlilik ve güvenlik → Cihaz şifreleme** üzerinden yedekleyin.
-- **Geri alınamayanlar:** Kaldırılan uygulamalar (Edge, OneDrive vb.), silinen geçici dosyalar, Explorer klasör görünümü önbelleği, Debloat ile silinen uygulama verileri ve Android `Compile` profili.
+- **Geri alınamayanlar:** Silinen geçici dosyalar ve Disk Temizleme'nin sildikleri, Debloat ile silinen uygulama verileri, Android `Compile` profili ve O&O ShutUp10++'ın kendi değişiklikleri (onları aracın kendi menüsünden geri alın). Kaldırılan uygulamalar yeniden kurulur; Explorer klasör görünümleri `.reg` yedeğinden geri gelir.
+- **Kısmi hatalar:** Profilde bir adım başarısız olursa uygulama sonunda uyarı gösterir (adımlar günlükte ✗ ile işaretlidir). Geri yükleme noktası istenip oluşturulamazsa profil hiç uygulanmaz. Önceki yedek okunamıyorsa da hiçbir ayar değiştirilmez.
+- **Önceki sürümlerden yükseltme:** Mevcut yedeğe, bu sürümle tabloya eklenen ayarların (henüz değiştirilmemiş) ilk değerleri eklenir; böylece yeni ayarlar da geri alınabilir.
 
 ## Güvenlik
 

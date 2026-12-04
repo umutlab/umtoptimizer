@@ -37,8 +37,9 @@ public static class AppReinstall
 
     private static readonly string[] Quiet = ["--exact", "--silent", "--disable-interactivity", "--accept-package-agreements", "--accept-source-agreements"];
 
-    // winget: 0 = kuruldu; 0x8A15002B = uygulanabilir güncelleme yok; 0x8A150061 = paket zaten kurulu.
-    private static readonly int[] OkCodes = [0, unchecked((int)0x8A15002B), unchecked((int)0x8A150061)];
+    // winget (doc/windows/package-manager/winget/returnCodes.md): 0 = kuruldu; 0x8A15002B UPDATE_NOT_APPLICABLE;
+    // 0x8A150061 PACKAGE_ALREADY_INSTALLED; 0x8A15010D INSTALL_ALREADY_INSTALLED (başka sürümü kurulu).
+    private static readonly int[] OkCodes = [0, unchecked((int)0x8A15002B), unchecked((int)0x8A150061), unchecked((int)0x8A15010D)];
     private static readonly TimeSpan PerAppTimeout = TimeSpan.FromMinutes(10);
 
     public static IReadOnlyList<string> ReadRemoved(string backupPath)

@@ -106,9 +106,12 @@ public static class WindowsTweaks
                 }
                 catch (Exception e) when (e is Win32Exception or InvalidOperationException) { throw new UserException(unknown, e); }
             }
-            if (ExitError(exit) is { } error) throw error;
+            // 5: profil uygulandı ama bazı adımlar başarısız; kullanıcı adımları yine çalışır, sonunda uyarı gösterilir.
+            var error = ExitError(exit);
+            if (error is not null && exit != AppliedWithErrors) throw error;
             if (mode == "Restore") await UserSteps.RestoreAsync(removedApps, log, ct).ConfigureAwait(false);
             else await UserSteps.RunAsync(mode == "Aggressive", log, ct).ConfigureAwait(false);
+            if (error is not null) throw error;
         }
         finally
         {
@@ -117,11 +120,15 @@ public static class WindowsTweaks
         }
     }
 
+    /// <summary>Betik çıkış kodu: profil uygulandı ama en az bir adım başarısız oldu (günlükte ✗ ile).</summary>
+    internal const int AppliedWithErrors = 5;
+
     internal static Exception? ExitError(int exit) => exit switch
     {
         0 => null,
         2 => new OperationCanceledException("İşlem iptal edildi."),
         3 => new UserException("Güvenlik denetimi: betik dosyası çalıştırılmadan önce değiştirilmiş. Hiçbir değişiklik yapılmadı; tekrar dene."),
+        AppliedWithErrors => new UserException("Profil uygulandı ancak bazı adımlar hatayla sonuçlandı (günlükte ✗ ile işaretli). Uygulanan değişiklikleri Geri yükleme'den geri alabilirsin."),
         4 => new UserException("Bazı ayarlar geri yüklenemedi. Yedek silinmedi; ayrıntılar günlük klasöründe. Geri yükleme'yi tekrar deneyebilirsin."),
         _ => new UserException("Windows profili tamamlanamadı. Ayrıntılar günlük klasöründe; yapılan değişiklikleri Geri yükleme'den geri alabilirsin."),
     };

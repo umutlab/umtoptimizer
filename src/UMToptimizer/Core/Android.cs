@@ -124,8 +124,11 @@ public static partial class Android
     {
         if (s is null || !Adb.IsSafeSerial(s.Serial)) return null;
         s.Profiles = (s.Profiles ?? []).Where(p => p is not null).ToList();
-        s.Values = (s.Values ?? []).Where(kv => kv.Value is { Kind: not null, Ns: not null, Key: not null })
-            .ToDictionary(kv => kv.Value.Id, kv => kv.Value);
+        // Elle düzenlenmiş dosyada aynı ayar iki kez geçebilir; ilk kayıt tutulur, uygulama çökmez.
+        var values = new Dictionary<string, Setting>();
+        foreach (var kv in s.Values ?? [])
+            if (kv.Value is { Kind: not null, Ns: not null, Key: not null } v) values.TryAdd(v.Id, v);
+        s.Values = values;
         return s;
     }
 
@@ -147,7 +150,7 @@ public static partial class Android
         if (cmds.Count == 0) throw new UserException("Bu profilde çalıştırılacak komut yok.");
         var (undoable, added) = await SnapshotAsync(serial, profile, cmds, ct);
 
-        var mark = "@@" + Random.Shared.Next().ToString("x8");
+        var mark = Adb.NewMarker();
         var script = new StringBuilder();
         for (var i = 0; i < cmds.Count; i++)
             script.Append($"echo {mark}:{i}\n{cmds[i]} </dev/null 2>&1 || echo {mark}:F{i}\n");
@@ -213,7 +216,9 @@ public static partial class Android
         return current;
     }
 
-    internal static bool IsCompleteRead(Dictionary<string, string> current) =>
+    /// <param name="needsConfig">Profil device_config değiştiriyorsa liste de okunmuş olmalı; yoksa ayarlar "yoktu" sanılıp geri yüklemede silinirdi.</param>
+    internal static bool IsCompleteRead(Dictionary<string, string> current, bool needsConfig = false) =>
+        (!needsConfig || current.Keys.Any(k => k.StartsWith("config|", StringComparison.Ordinal))) &&
         current.Keys.Any(k => k.StartsWith("settings|global|", StringComparison.Ordinal)) &&
         current.Keys.Any(k => k.StartsWith("settings|system|", StringComparison.Ordinal)) &&
         current.Keys.Any(k => k.StartsWith("settings|secure|", StringComparison.Ordinal)) &&
@@ -243,7 +248,7 @@ public static partial class Android
             throw new UserException("Cihaz ayarları okunamadı; hiçbir değişiklik yapılmadı. Kabloyu ve telefondaki USB hata ayıklama iznini kontrol et.");
 
         var current = ParseCurrent(r.Output);
-        if (!IsCompleteRead(current))
+        if (!IsCompleteRead(current, needsConfig: targets.Any(t => t.Kind == "config")))
             throw new UserException("Cihazın mevcut ayarları tam okunamadı; yedek alınamayacağı için hiçbir değişiklik yapılmadı. Kabloyu çıkarıp takıp tekrar dene.");
         var added = new HashSet<string>(StringComparer.Ordinal);
         var olderVersion = snap.Version < AndroidSnapshot.CurrentVersion && snap.Profiles.Count > 0;
@@ -289,8 +294,10 @@ public static partial class Android
     }
 
     /// <summary>Geri yükleme sırası: hızlı ayarlar önce, dakikalar süren yeniden derleme en sonda; güvensiz girdiler (Cmd null) en sonda.</summary>
+    /// <remarks>
     /// Yalnızca bir profilin gerçekten değiştirdiği hedefler geri yazılır: kurcalanmış bir yedek, profilde hiç
     /// geçmeyen ayarları (ör. adb_enabled) telefona yazdıramaz.
+    /// </remarks>
     internal static List<(Setting Setting, string? Cmd)> RestorePlan(IEnumerable<Setting> values, IReadOnlySet<string>? allowed = null)
     {
         allowed ??= KnownTargets.Value;
@@ -308,9 +315,13 @@ public static partial class Android
         var all = RestorePlan(snap.Values.Values);
         var items = all.Where(x => x.Cmd is not null).ToList();
         var skipped = all.Where(x => x.Cmd is null).Select(x => x.Setting).ToList();
-        if (skipped.Count > 0) log?.Invoke($"{skipped.Count} yedek girdisi güvenli biçimde geri yazılamadığı için atlandı (yedekte saklanıyor).");
+        // İzin listesine uymayan girdi (kurcalanmış ya da eski sürümün ürettiği) hiçbir zaman geri yazılamaz: günlüğe
+        // yazılır ve yedekten çıkarılır, yoksa her geri yüklemede yeniden "atlandı" denir. İzinli ama değeri güvenle
+        // komuta dönüştürülemeyen girdi ise ilk değerin tek kaydıdır; yedekte saklanır.
+        foreach (var s in skipped) log?.Invoke($"✗ Güvenli biçimde geri yazılamayan yedek girdisi atlandı: {s.Id}");
+        var kept = skipped.Where(s => KnownTargets.Value.Contains(s.Id)).ToList();
 
-        var mark = "@@" + Random.Shared.Next().ToString("x8");
+        var mark = Adb.NewMarker();
         var failed = new HashSet<int>();
         var finished = false;
         var script = string.Concat(items.Select((x, i) => $"{x.Cmd} </dev/null >/dev/null 2>&1 || echo {mark}:F{i}\n")) + $"echo {mark}:END\nexit\n";
@@ -324,14 +335,14 @@ public static partial class Android
 
         if (!finished) throw new UserException("Cihazla bağlantı yarıda kesildi; yedek korunuyor, tekrar deneyebilirsin.");
         log?.Invoke($"{items.Count - failed.Count:N0}/{items.Count:N0} ayar geri yüklendi.");
-        if (failed.Count == 0 && skipped.Count == 0)
+        if (failed.Count == 0 && kept.Count == 0)
         {
             try { File.Delete(FindFile(serial)); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
         else
         {
-            snap.Values = items.Where((_, i) => failed.Contains(i)).Select(x => x.Setting).Concat(skipped).ToDictionary(s => s.Id);
+            snap.Values = items.Where((_, i) => failed.Contains(i)).Select(x => x.Setting).Concat(kept).ToDictionary(s => s.Id);
             Save(snap);
         }
         return failed.Count + skipped.Count;
