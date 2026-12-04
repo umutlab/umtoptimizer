@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 
 namespace UMToptimizer.Core;
 
@@ -40,11 +40,22 @@ public static class Cli
         return new(positional.ToArray(), flags, options);
     }
 
+    // Cihazdan gelen satırlar terminale yazılmadan önce denetim karakterlerinden (ANSI/OSC kaçışları) arındırılır.
+    internal static string ForTerminal(string s) =>
+        string.Create(s.Length, s, static (span, src) =>
+        {
+            for (var i = 0; i < src.Length; i++)
+            {
+                var c = src[i];
+                span[i] = c is '\n' or '\t' || !char.IsControl(c) ? c : '·';
+            }
+        });
+
     public static async Task<int> RunAsync(string[] args, TextWriter? stdout = null, TextWriter? stderr = null)
     {
         stdout ??= Console.Out;
         stderr ??= Console.Error;
-        void Print(string s) => stdout.WriteLine(s);
+        void Print(string s) => stdout.WriteLine(ForTerminal(s));
         int Fail(string message) { stderr.WriteLine(message); return 1; }
 
         try

@@ -237,7 +237,7 @@
                                             <StackPanel>
                                                 <TextBlock Text="Ek gizlilik ayarları: O&amp;O ShutUp10++" Style="{StaticResource H2}"/>
                                                 <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap"
-                                                           Text="Ücretsiz araç oo-software.com'dan arka planda indirilir, O&amp;O Software GmbH imzası doğrulanır ve açılır. Kurulum gerekmez; ayarları kendi penceresinden seçersin."/>
+                                                           Text="Ücretsiz araç oo-software.com'dan arka planda indirilir, O&amp;O Software GmbH imzası doğrulanır ve açılır. Kurulum gerekmez; ayarları kendi penceresinden seçersin. Bu aracın değişiklikleri UMToptimizer yedeğine girmez; geri almak için aracın Actions (Eylemler) menüsündeki geri alma seçeneğini kullan."/>
                                             </StackPanel>
                                         </DockPanel>
                                     </Border>

@@ -106,13 +106,29 @@ function New-ProtectedDir([string]$Path) {
 }
 
 function Protect-DataDir {
+    # Önceki çalıştırma ara klasördeyken kesildiyse yedekler orada kalmış olabilir: ara klasör bizim korumalı
+    # klasörümüzse (güvenilir sahip/ACL, bağlantı değil) içerik yerine alınır; içerik aşağıda yeniden denetlenir.
+    if (-not (Test-Path -LiteralPath $Data)) {
+        $left = Get-ChildItem -LiteralPath (Split-Path -Parent $Data) -Directory -Filter "$(Split-Path -Leaf $Data).check-*" -ErrorAction SilentlyContinue |
+            Where-Object { -not (Test-Link $_.FullName) -and (Test-TrustedOwner $_.FullName) -and (Test-TrustedAcl $_.FullName) -and (Test-Path -LiteralPath (Join-Path $_.FullName 'd')) } |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($left) {
+            [IO.Directory]::Move((Join-Path $left.FullName 'd'), $Data)
+            try { [IO.Directory]::Delete($left.FullName) } catch { Log "Boş ara klasör silinemedi: $($left.FullName)" }
+            Log "Yarıda kalmış önceki denetimden veri klasörü geri alındı: $($left.FullName)"
+        }
+    }
     if (Test-Path -LiteralPath $Data) {
         # Var olan klasör önce bizim korumalı ara klasörümüze taşınır (bağlantıysa bağlantının kendisi taşınır). Orada
         # kimse onu başka bir şeyle değiştiremez; denetim ile karar arasında yarış penceresi kalmaz.
         $stage = '{0}.check-{1}' -f $Data, [guid]::NewGuid().ToString('N')
         New-ProtectedDir $stage
         $inner = Join-Path $stage 'd'
-        [IO.Directory]::Move($Data, $inner)
+        try { [IO.Directory]::Move($Data, $inner) }
+        catch {
+            [IO.Directory]::Delete($stage)
+            throw "Veri klasörü şu an kullanımda (açık bir günlük dosyası ya da virüs tarayıcısı olabilir); hiçbir değişiklik yapılmadı. Biraz sonra tekrar dene. ($($_.Exception.Message))"
+        }
         if (Test-Reparse $inner) {
             [IO.Directory]::Delete($inner); [IO.Directory]::Delete($stage)
             Log 'Veri klasörü yerinde bir bağlantı (junction/symlink) vardı; bağlantı kaldırıldı, hedefine dokunulmadı.'
@@ -301,16 +317,30 @@ $OptionalApps = 'Microsoft.BingNews', 'Microsoft.BingWeather', 'Microsoft.GetHel
 function Set-Reg($Path, $Name, $Value, $Kind) {
     $Path = Resolve-Key $Path
     if ($null -eq $Value) {
-        if (Test-Path -LiteralPath $Path) { Remove-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction SilentlyContinue }
+        # GetValueNames() varsayılan değeri '' olarak verir; tablo onu '(default)' diye adlandırır.
+        $n = if ($Name -eq '(default)') { '' } else { $Name }
+        $key = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
+        if ($key -and ($key.GetValueNames() -contains $n)) {
+            # Remove-ItemProperty (PS 5.1) '(default)' değerini silemez; değer yazılabilir .NET anahtarı üzerinden silinir.
+            $hive, $sub = $key.Name -split '\\', 2
+            $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(@{ HKEY_LOCAL_MACHINE = 'LocalMachine'; HKEY_CURRENT_USER = 'CurrentUser'; HKEY_USERS = 'Users'; HKEY_CLASSES_ROOT = 'ClassesRoot' }[$hive], 'Default')
+            $w = $base.OpenSubKey($sub, $true)
+            if (-not $w) { throw "Kayıt defteri anahtarı yazmak için açılamadı: $Path" }
+            try { $w.DeleteValue($n) } finally { $w.Close(); $base.Close() }
+        }
         return
     }
     if (-not $Kind) { $Kind = if ($Value -is [byte[]]) { 'Binary' } elseif ($Value -is [int]) { 'DWord' } else { 'String' } }
-    if (-not (Test-Path -LiteralPath $Path)) { New-Item -Path $Path -Force | Out-Null }
-    New-ItemProperty -LiteralPath $Path -Name $Name -Value $Value -PropertyType $Kind -Force | Out-Null
+    if (-not (Test-Path -LiteralPath $Path)) { New-Item -Path $Path -Force -ErrorAction Stop | Out-Null }
+    New-ItemProperty -LiteralPath $Path -Name $Name -Value $Value -PropertyType $Kind -Force -ErrorAction Stop | Out-Null
 }
 
+# Anahtar yoksa "yoktu" kaydedilir; okunamıyorsa (erişim reddi vb.) hata fırlatılır: okunamayan değer "yoktu" sayılıp
+# geri yüklemede silinmemeli.
 function Read-Reg($Path, $Name) {
-    $key = Get-Item -LiteralPath (Resolve-Key $Path) -ErrorAction SilentlyContinue
+    $key = try { Get-Item -LiteralPath (Resolve-Key $Path) -ErrorAction Stop }
+    catch [Management.Automation.ItemNotFoundException] { $null }
+    catch { throw "Kayıt defteri okunamadı: $Path ($($_.Exception.Message))" }
     $n = if ($Name -eq '(default)') { '' } else { $Name }
     $item = [ordered]@{ Path = $Path; Name = $Name; KeyExisted = [bool]$key; Exists = $false }
     if ($key -and ($key.GetValueNames() -contains $n)) {
@@ -332,21 +362,24 @@ function Set-ServiceStart($Name, $Start) {
     if ($ok) { Log "✓ Hizmet $Name → $Start" } else { $script:Failures++; Log "✗ Hizmet ${Name}: $out" }
 }
 
-$script:RemovedApps = [Collections.Generic.List[string]]::new()
-
 function Remove-Apps([string[]]$Names) {
-    $provisioned = @(Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue)
-    foreach ($n in $Names) {
-        $removed = $false
-        foreach ($pkg in @(Get-AppxPackage -AllUsers -Name $n -ErrorAction SilentlyContinue)) {
-            try { Remove-AppxPackage -Package $pkg.PackageFullName -AllUsers -ErrorAction Stop; $removed = $true; Log "✓ Uygulama kaldırıldı: $($pkg.Name)" }
-            catch { Log "✗ Uygulama kaldırılamadı: $($pkg.Name): $($_.Exception.Message)" }
+    try {
+        $provisioned = @(Get-AppxProvisionedPackage -Online -ErrorAction Stop)
+        $installed = @(Get-AppxPackage -AllUsers -ErrorAction Stop)
+    } catch { $script:Failures++; Log "✗ Uygulama listesi okunamadı; uygulamalar kaldırılmadı: $($_.Exception.Message)"; return }
+    $present = @($Names | Where-Object { $n = $_; ($installed | Where-Object Name -EQ $n) -or ($provisioned | Where-Object DisplayName -EQ $n) })
+    if ($present.Count -eq 0) { return }
+    try { Add-RemovedApps $present }
+    catch { $script:Failures++; Log "✗ Kaldırılacak uygulamalar yedeğe yazılamadı; uygulamalar kaldırılmadı: $($_.Exception.Message)"; return }
+    foreach ($n in $present) {
+        foreach ($pkg in @($installed | Where-Object Name -EQ $n)) {
+            try { Remove-AppxPackage -Package $pkg.PackageFullName -AllUsers -ErrorAction Stop; Log "✓ Uygulama kaldırıldı: $($pkg.Name)" }
+            catch { $script:Failures++; Log "✗ Uygulama kaldırılamadı: $($pkg.Name): $($_.Exception.Message)" }
         }
-        foreach ($pkg in $provisioned | Where-Object DisplayName -EQ $n) {
-            try { Remove-AppxProvisionedPackage -Online -PackageName $pkg.PackageName -ErrorAction Stop | Out-Null; $removed = $true; Log "✓ Hazır paket kaldırıldı: $n" }
-            catch { Log "✗ Hazır paket kaldırılamadı: ${n}: $($_.Exception.Message)" }
+        foreach ($pkg in @($provisioned | Where-Object DisplayName -EQ $n)) {
+            try { Remove-AppxProvisionedPackage -Online -PackageName $pkg.PackageName -ErrorAction Stop | Out-Null; Log "✓ Hazır paket kaldırıldı: $n" }
+            catch { $script:Failures++; Log "✗ Hazır paket kaldırılamadı: ${n}: $($_.Exception.Message)" }
         }
-        if ($removed -and -not $script:RemovedApps.Contains($n)) { $script:RemovedApps.Add($n) }
     }
 }
 
@@ -442,28 +475,56 @@ function Get-RecallEnabled {
     try { (Get-WindowsOptionalFeature -Online -FeatureName Recall -ErrorAction Stop).State -eq 'Enabled' } catch { $null }
 }
 
-function Move-Corrupt([string]$Path) {
-    Move-Item -LiteralPath $Path -Destination ('{0}.corrupt-{1:yyyyMMdd-HHmmss}' -f $Path, (Get-Date)) -Force -ErrorAction Stop
-    Log "Önceki yedek okunamadı; ayrı bir dosyaya taşındı ve yeni yedek alınıyor: $Path"
+# Yedek dosyası var ama okunamıyorsa (bozuk/yarım) yeniden yedek ALINMAZ: cihaz zaten değiştirilmiş olabilir ve o
+# değerler "orijinal" diye kaydedilirse geri yükleme hiçbir şeyi geri alamaz. Hiçbir şey değiştirilmeden durulur.
+function Assert-Readable([string]$Path) {
+    if (Test-Path -LiteralPath $Path) {
+        throw "Önceki yedek okunamadı: $Path. Hiçbir ayar değiştirilmedi. Dosyayı kontrol edin; yedek gerçekten kullanılamazsa silip tekrar deneyin."
+    }
+}
+
+function Get-ServiceState([string]$Name) {
+    $s = Get-CimInstance Win32_Service -Filter "Name='$Name'" -ErrorAction Stop
+    if ($s) { [ordered]@{ Name = $Name; StartMode = $s.StartMode; Delayed = [bool]$s.DelayedAutoStart } }
+}
+
+# IPv6/ayrılmış depolama/Defender durumu okunamazsa $null yazılır ve Apply-Profile o adımı DEĞİŞTİRMEZ
+# (okunamayan durum geri yüklenemez).
+function Get-IPv6State {
+    try { , @(Get-NetAdapterBinding -ComponentID ms_tcpip6 -ErrorAction Stop | ForEach-Object { [ordered]@{ Name = $_.Name; Enabled = $_.Enabled } }) } catch { $null }
+}
+
+# Önceki sürümlerin yedeğinde olmayan tablo satırları/hizmetler eklenir. Bu değerlere önceki sürümler hiç dokunmadığı
+# için şu anki değerleri hâlâ orijinaldir; eklenmezse yeni satırların değişikliği hiçbir zaman geri alınamazdı.
+function Add-MissingEntries($Saved, [object[]]$Rows) {
+    $have = @{}; foreach ($r in @($Saved.Registry)) { $have["$($r.Path)|$($r.Name)"] = $true }
+    $new = @($Rows | Where-Object { -not $have["$($_[1])|$($_[2])"] } | ForEach-Object { Read-Reg $_[1] $_[2] })
+    if ($new.Count -gt 0) { $Saved | Add-Member -NotePropertyName Registry -NotePropertyValue (@($Saved.Registry) + $new) -Force }
+    $new.Count
 }
 
 function Save-Backup([bool]$Aggressive = $false) {
+    $names = @($Services.S.Keys) + @($Services.A.Keys)
+    $machineRows = @($Registry | Where-Object { -not (Test-UserKey $_[1]) })
     $machine = Read-Backup $Backup
-    if ($machine) { Log 'Önceki yedek korunuyor (ilk uygulamadan önceki orijinal değerler).' }
+    if ($machine) {
+        Log 'Önceki yedek korunuyor (ilk uygulamadan önceki orijinal değerler).'
+        $added = Add-MissingEntries $machine $machineRows
+        $haveSvc = @($machine.Services | ForEach-Object { "$($_.Name)" })
+        $svc = @(foreach ($n in $names) { if ($haveSvc -notcontains $n) { Get-ServiceState $n } })
+        if ($svc.Count -gt 0) { $machine | Add-Member -NotePropertyName Services -NotePropertyValue (@($machine.Services) + $svc) -Force }
+        if ($added + $svc.Count -gt 0) { Write-Backup $machine; Log "✓ Yedeğe bu sürümle gelen $added ayar ve $($svc.Count) hizmet eklendi" }
+    }
     else {
-        if (Test-Path -LiteralPath $Backup) { Move-Corrupt $Backup }
-        $names = @($Services.S.Keys) + @($Services.A.Keys)
+        Assert-Readable $Backup
         $reserved = try { "$((Get-WindowsReservedStorageState -ErrorAction Stop).ReservedStorageState)" } catch { '' }
         $defender = try { (Get-MpPreference -ErrorAction Stop).SubmitSamplesConsent } catch { $null }
         $machine = [pscustomobject][ordered]@{
             Version         = 2
             Created         = (Get-Date).ToString('o')
-            Registry        = @($Registry | Where-Object { -not (Test-UserKey $_[1]) } | ForEach-Object { Read-Reg $_[1] $_[2] })
-            Services        = @(foreach ($n in $names) {
-                    $s = Get-CimInstance Win32_Service -Filter "Name='$n'" -ErrorAction SilentlyContinue
-                    if ($s) { [ordered]@{ Name = $n; StartMode = $s.StartMode; Delayed = [bool]$s.DelayedAutoStart } }
-                })
-            IPv6            = @(Get-NetAdapterBinding -ComponentID ms_tcpip6 -ErrorAction SilentlyContinue | ForEach-Object { [ordered]@{ Name = $_.Name; Enabled = $_.Enabled } })
+            Registry        = @($machineRows | ForEach-Object { Read-Reg $_[1] $_[2] })
+            Services        = @(foreach ($n in $names) { Get-ServiceState $n })
+            IPv6            = Get-IPv6State
             ReservedStorage = $reserved
             Defender        = $defender
             BitLockerWasOn  = Test-BitLockerOn
@@ -477,22 +538,36 @@ function Save-Backup([bool]$Aggressive = $false) {
 
     # Eski (sürüm 1) yedek kişisel ayarları da ortak dosyada tutuyordu; o durumda ayrı dosya açılmaz, çünkü cihazdaki
     # HKCU değerleri zaten değiştirilmiş olur ve "orijinal" diye kaydedilmemelidir.
+    # Eski yedekte klasör görünümleri (.reg) hiç dışa aktarılmadığından Apply-Profile onları SİLMEZ ($script:BagsSaved).
+    $userRows = @($Registry | Where-Object { Test-UserKey $_[1] })
     $legacy = @($machine.Registry | Where-Object { Test-UserKey $_.Path }).Count -gt 0
-    if (-not $legacy) {
-        if (Read-Backup $UserBackup) { Log 'Kişisel ayarların önceki yedeği korunuyor.' }
+    $script:BagsSaved = -not $legacy
+    if ($legacy) {
+        $added = Add-MissingEntries $machine $userRows
+        if ($added -gt 0) { Write-Backup $machine; Log "✓ Eski yedeğe bu sürümle gelen $added kişisel ayar eklendi" }
+        Log 'Eski sürüm yedeği: klasör görünümleri yedekte olmadığı için temizlenmeyecek.'
+    }
+    else {
+        $user = Read-Backup $UserBackup
+        if ($user) {
+            Log 'Kişisel ayarların önceki yedeği korunuyor.'
+            $added = Add-MissingEntries $user $userRows
+            if ($added -gt 0) { Write-Backup $user $UserBackup; Log "✓ Kişisel yedeğe bu sürümle gelen $added ayar eklendi" }
+        }
         else {
-            if (Test-Path -LiteralPath $UserBackup) { Move-Corrupt $UserBackup }
+            Assert-Readable $UserBackup
             $user = [ordered]@{
                 Version  = 2
                 Sid      = $TargetSid
                 Created  = (Get-Date).ToString('o')
-                Registry = @($Registry | Where-Object { Test-UserKey $_[1] } | ForEach-Object { Read-Reg $_[1] $_[2] })
+                Registry = @($userRows | ForEach-Object { Read-Reg $_[1] $_[2] })
                 Bags     = @(Export-Bags)
             }
             Write-Backup $user $UserBackup
             Log "✓ Kişisel ayar yedeği kaydedildi ($(@($user.Registry).Count) değer, $(@($user.Bags).Count) klasör görünümü dosyası)"
         }
     }
+    $script:Saved = $machine
 
     # Agresif işareti değişiklikten ÖNCE yazılır; yazılamazsa hiçbir şey değiştirilmez (geri yükleme IPv6/Teredo/Recall'u bilmeli).
     if ($Aggressive -and -not $machine.Aggressive) {
@@ -503,15 +578,44 @@ function Save-Backup([bool]$Aggressive = $false) {
     }
 }
 
-function Save-RemovedApps([bool]$OneDrive, [bool]$Edge) {
+# Uygulama KALDIRILMADAN ÖNCE yedeğe yazılır: kaldırma sonrası yazım başarısız olsaydı geri yükleme o uygulamayı
+# bilmezdi. Kaldırılamayan bir uygulamanın listede kalması zararsızdır (winget "zaten kurulu" der).
+function Add-RemovedApps([string[]]$Names) {
     $machine = Read-Backup $Backup
     if (-not $machine) { throw 'Yedek okunamadı.' }
     $apps = [Collections.Generic.List[string]]::new()
-    foreach ($a in @($machine.RemovedApps) + @($script:RemovedApps)) { if ($a -and -not $apps.Contains("$a")) { $apps.Add("$a") } }
-    if ($OneDrive -and -not $apps.Contains('OneDrive')) { $apps.Add('OneDrive') }
-    if ($Edge -and -not $apps.Contains('Edge')) { $apps.Add('Edge') }
+    foreach ($a in @($machine.RemovedApps) + @($Names)) { if ($a -and -not $apps.Contains("$a")) { $apps.Add("$a") } }
     $machine | Add-Member -NotePropertyName RemovedApps -NotePropertyValue @($apps) -Force
     Write-Backup $machine
+}
+
+# Geri yükleme noktası için Sistem Koruması açılır ve oluşturma sıklığı sınırı kaldırılır; ikisinin de ilk hâli yedeğe
+# yazılır. RPSessionInterval 0 = koruma hiçbir sürücüde açık değil; değer yoksa durum bilinmez ve geri yüklemede kapatılmaz.
+$SrKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'
+function Save-RestoreState {
+    $machine = $script:Saved
+    if ($machine.PSObject.Properties['SystemRestore']) { return }
+    $interval = (Read-Reg $SrKey 'RPSessionInterval')
+    $state = [ordered]@{
+        Frequency = Read-Reg $SrKey 'SystemRestorePointCreationFrequency'
+        Enabled   = if ($interval.Exists) { [int]$interval.Value -ne 0 } else { $null }
+    }
+    $machine | Add-Member -NotePropertyName SystemRestore -NotePropertyValue ([pscustomobject]$state) -Force
+    Write-Backup $machine
+}
+
+# Sistem Koruması ve geri yükleme noktası sıklığını yedekteki ilk hâline döndürür (geri yüklemede ve oluşturulamayan
+# geri yükleme noktasından sonra).
+function Restore-RestoreState($Sr) {
+    if (-not $Sr) { return }
+    if ($Sr.Frequency) { Restore-Registry @($Sr.Frequency) @{ "$SrKey|SystemRestorePointCreationFrequency" = $true } | Out-Null }
+    if ($Sr.Enabled -eq $false) {
+        Step 'Sistem Koruması ilk hâline (kapalı) döndü' { Disable-ComputerRestore -Drive "$SysDrive\" -ErrorAction Stop }
+    }
+}
+
+function Get-LastRestorePoint {
+    try { [int](@(Get-ComputerRestorePoint -ErrorAction Stop | ForEach-Object SequenceNumber) | Measure-Object -Maximum).Maximum } catch { 0 }
 }
 
 function Restore-Registry($Entries, [hashtable]$Allowed) {
@@ -524,7 +628,7 @@ function Restore-Registry($Entries, [hashtable]$Allowed) {
                 $v = switch ($r.Kind) { 'Binary' { [byte[]]$r.Value } 'DWord' { [int]$r.Value } 'QWord' { [long]$r.Value } 'MultiString' { [string[]]$r.Value } default { [string]$r.Value } }
                 Set-Reg $r.Path $r.Name $v $r.Kind
             } elseif (Test-Path -LiteralPath $path) {
-                Remove-ItemProperty -LiteralPath $path -Name $r.Name -ErrorAction SilentlyContinue
+                Set-Reg $r.Path $r.Name $null
                 $k = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
                 if (-not $r.KeyExisted -and $k -and $k.ValueCount -eq 0 -and $k.SubKeyCount -eq 0) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
             }
@@ -563,10 +667,16 @@ function Restore-All {
         # Sürüm 1 yedeklerinde (Version yok) hazırda bekletme Standart'ta da kapatılıyordu.
         $aggressive = [bool]$b.Aggressive
         $h = @($b.Registry) | Where-Object { $_.Name -eq 'HibernateEnabled' } | Select-Object -First 1
-        if (($aggressive -or -not $b.Version) -and $h -and $h.Exists) {
-            $state = if ($h.Value -eq 1) { 'on' } else { 'off' }
-            Step "Hazırda bekletme: $state" { & $Powercfg /hibernate $state; if ($LASTEXITCODE -ne 0) { throw "powercfg çıkış kodu $LASTEXITCODE" } }
+        if (($aggressive -or -not $b.Version) -and $h) {
+            # Değer önceden yoksa Windows HibernateEnabledDefault'a bakar (UMToptimizer ona dokunmaz).
+            Step 'Hazırda bekletme ilk hâline döndü' {
+                $d = Read-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Power' 'HibernateEnabledDefault'
+                $on = if ($h.Exists) { [int]$h.Value -eq 1 } elseif ($d.Exists) { [int]$d.Value -eq 1 } else { $null }
+                if ($null -eq $on) { Log '  İlk durum bilinmiyor; hazırda bekletmeye dokunulmadı.'; return }
+                & $Powercfg /hibernate $(if ($on) { 'on' } else { 'off' }); if ($LASTEXITCODE -ne 0) { throw "powercfg çıkış kodu $LASTEXITCODE" }
+            }
         }
+        Restore-RestoreState $b.SystemRestore
         if ($aggressive) {
             foreach ($i in @($b.IPv6)) {
                 Step "IPv6 bağlaması geri yüklendi: $($i.Name)" {
@@ -574,7 +684,7 @@ function Restore-All {
                     else { Disable-NetAdapterBinding -Name $i.Name -ComponentID ms_tcpip6 -ErrorAction Stop }
                 }
             }
-            Step 'Teredo varsayılana döndü' { & $Netsh interface teredo set state default | Out-Null }
+            Step 'Teredo varsayılana döndü' { & $Netsh interface teredo set state default | Out-Null; if ($LASTEXITCODE -ne 0) { throw "netsh çıkış kodu $LASTEXITCODE" } }
             if ($b.ReservedStorage -eq 'Enabled') { Step 'Ayrılmış depolama açıldı' { Set-WindowsReservedStorageState -State Enabled -ErrorAction Stop } }
             if ($b.RecallEnabled -eq $true) {
                 Log 'Recall yeniden açılıyor (en çok 5 dakika)…'
@@ -591,9 +701,9 @@ function Restore-All {
 
         if (Test-HostsBlock) {
             Step 'Hosts dosyasındaki UMToptimizer bloğu kaldırıldı' {
-                $text = Get-Content -LiteralPath $HostsFile -Raw
+                $text = Get-Content -LiteralPath $HostsFile -Raw -ErrorAction Stop
                 $clean = [regex]::Replace($text, "(?s)\s*$([regex]::Escape($HostsBegin)).*?$([regex]::Escape($HostsEnd))", '')
-                Set-Content -LiteralPath $HostsFile -Value $clean.TrimEnd() -Encoding Default
+                Set-Content -LiteralPath $HostsFile -Value $clean.TrimEnd() -Encoding Default -ErrorAction Stop
                 & $Ipconfig /flushdns | Out-Null
             }
         }
@@ -624,18 +734,21 @@ function Restore-All {
 
 function Apply-Profile([bool]$Aggressive) {
     $levels = if ($Aggressive) { 'S', 'A' } else { , 'S' }
+    $saved = $script:Saved
 
     # File Explorer Automatic Folder Discovery - Disable: görünüm veritabanı (yedeği Save-Backup'ta alındı) temizlenir.
-    foreach ($k in $BagKeys) { Remove-Item -LiteralPath (Resolve-Key $k) -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($script:BagsSaved) { foreach ($k in $BagKeys) { Remove-Item -LiteralPath (Resolve-Key $k) -Recurse -Force -ErrorAction SilentlyContinue } }
 
     $set = 0
     foreach ($r in $Registry | Where-Object { $levels -contains $_[0] }) {
-        try { Set-Reg $r[1] $r[2] $r[3]; $set++ } catch { Log "✗ $($r[1])\$($r[2]): $($_.Exception.Message)" }
+        try { Set-Reg $r[1] $r[2] $r[3]; $set++ } catch { $script:Failures++; Log "✗ $($r[1])\$($r[2]): $($_.Exception.Message)" }
     }
     Log "✓ $set kayıt defteri ayarı uygulandı"
     foreach ($l in $levels) { foreach ($s in $Services[$l].GetEnumerator()) { Set-ServiceStart $s.Key $s.Value } }
 
-    Step 'Defender otomatik örnek gönderimi kapatıldı' { Set-MpPreference -SubmitSamplesConsent 2 -ErrorAction Stop }
+    # Önceki durumu okunamayan adımlar değiştirilmez: geri yüklemede neye döneceği bilinmez.
+    if ($null -ne $saved.Defender) { Step 'Defender otomatik örnek gönderimi kapatıldı' { Set-MpPreference -SubmitSamplesConsent 2 -ErrorAction Stop } }
+    else { Log 'Defender ayarı okunamadığı için değiştirilmedi.' }
     if (Test-BitLockerOn) {
         if ($AllowBitLocker) { Step 'BitLocker şifre çözme başlatıldı' { Disable-BitLocker -MountPoint $SysDrive -ErrorAction Stop } }
         else { Log 'BitLocker değiştirilmedi (izin verilmedi).' }
@@ -646,30 +759,39 @@ function Apply-Profile([bool]$Aggressive) {
     if ($Aggressive) {
         Step 'Hazırda bekletme kapatıldı' { & $Powercfg /hibernate off; if ($LASTEXITCODE -ne 0) { throw "powercfg çıkış kodu $LASTEXITCODE" } }
         Remove-Apps 'MicrosoftWindows.Client.WebExperience'
-        Step 'IPv6 bağdaştırıcı bağlamaları kapatıldı' { Get-NetAdapterBinding -ComponentID ms_tcpip6 -ErrorAction Stop | Disable-NetAdapterBinding -ComponentID ms_tcpip6 -ErrorAction Stop }
-        Step 'Teredo kapatıldı' { & $Netsh interface teredo set state disabled | Out-Null }
-        Step 'Ayrılmış depolama kapatıldı' { Set-WindowsReservedStorageState -State Disabled -ErrorAction Stop }
-        Log 'Recall kapatılıyor (en çok 5 dakika)…'
-        Step 'Recall kapatıldı' {
-            $code = Invoke-Timed $Dism '/Online /Disable-Feature /FeatureName:Recall /NoRestart /Quiet' 300
-            if ($code -notin 0, 3010, 0x800F080C) { throw ('DISM hata kodu 0x{0:X8}' -f $code) }
-        }
+        if ($null -ne $saved.IPv6) { Step 'IPv6 bağdaştırıcı bağlamaları kapatıldı' { Get-NetAdapterBinding -ComponentID ms_tcpip6 -ErrorAction Stop | Disable-NetAdapterBinding -ComponentID ms_tcpip6 -ErrorAction Stop } }
+        else { Log 'IPv6 bağlamaları okunamadığı için değiştirilmedi.' }
+        Step 'Teredo kapatıldı' { & $Netsh interface teredo set state disabled | Out-Null; if ($LASTEXITCODE -ne 0) { throw "netsh çıkış kodu $LASTEXITCODE" } }
+        if ("$($saved.ReservedStorage)") { Step 'Ayrılmış depolama kapatıldı' { Set-WindowsReservedStorageState -State Disabled -ErrorAction Stop } }
+        else { Log 'Ayrılmış depolama durumu okunamadığı için değiştirilmedi.' }
+        if ($null -ne $saved.RecallEnabled) {
+            Log 'Recall kapatılıyor (en çok 5 dakika)…'
+            Step 'Recall kapatıldı' {
+                $code = Invoke-Timed $Dism '/Online /Disable-Feature /FeatureName:Recall /NoRestart /Quiet' 300
+                if ($code -notin 0, 3010, 0x800F080C) { throw ('DISM hata kodu 0x{0:X8}' -f $code) }
+            }
+        } else { Log 'Recall bu sistemde yok ya da durumu okunamadı; değiştirilmedi.' }
         Log 'Hazır uygulamalar kaldırılıyor…'
         Remove-Apps $OptionalApps
-        $script:OneDriveRemoved = $false
         $oneDrive = Join-Path $Sys32 'OneDriveSetup.exe'
         if (Test-Path $oneDrive) {
             Log 'OneDrive kaldırılıyor (en çok 3 dakika)…'
-            Step 'OneDrive kaldırıldı' { if ((Invoke-Timed $oneDrive '/uninstall' 180) -eq 0) { $script:OneDriveRemoved = $true } }
+            Step 'OneDrive kaldırıldı' {
+                Add-RemovedApps 'OneDrive'
+                $code = Invoke-Timed $oneDrive '/uninstall' 180
+                if ($code -ne 0) { throw "OneDriveSetup çıkış kodu $code" }
+            }
         }
-        $edgeRemoved = $false
         $edgeSetup = Get-ChildItem (Join-Path $(try { (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion' -ErrorAction Stop).'ProgramFilesDir (x86)' } catch { "$SysDrive\Program Files (x86)" }) 'Microsoft\Edge\Application\*\Installer\setup.exe') -ErrorAction SilentlyContinue | Select-Object -Last 1
         if ($edgeSetup) {
             Log 'Edge kaldırılıyor (en çok 5 dakika)…'
-            Step 'Edge kaldırma başlatıldı' { Invoke-Timed $edgeSetup.FullName '--uninstall --system-level --force-uninstall --delete-profile' 300 | Out-Null }
-            $edgeRemoved = -not (Test-Path -LiteralPath $edgeSetup.FullName)
+            # --delete-profile KULLANILMAZ: yer imleri/parolalar/geçmiş geri yüklenemezdi; Edge yeniden kurulunca profil geri gelir.
+            Step 'Edge kaldırıldı' {
+                Add-RemovedApps 'Edge'
+                Invoke-Timed $edgeSetup.FullName '--uninstall --system-level --force-uninstall' 300 | Out-Null
+                if (Test-Path -LiteralPath $edgeSetup.FullName) { throw 'Edge kaldırılamadı (kurulum dosyası hâlâ yerinde).' }
+            }
         }
-        Step 'Kaldırılan uygulamalar yedeğe yazıldı (geri yüklemede yeniden kurulur)' { Save-RemovedApps $script:OneDriveRemoved $edgeRemoved }
         Stop-Process -Name 'logi_download_assistant' -Force -ErrorAction SilentlyContinue
         if (-not (Test-HostsBlock)) {
             Step 'Adobe engelleme listesi hosts dosyasına eklendi' {
@@ -677,16 +799,21 @@ function Apply-Profile([bool]$Aggressive) {
                 # Sabit bir commit'e bağlı (dal yerine): liste sonradan değiştirilse bile indirilen içerik değişmez.
                 $list = Select-BlockLines (Invoke-RestMethod $HostsListUrl -TimeoutSec 20)
                 if ($list.Count -eq 0) { throw 'Listede geçerli engelleme satırı yok.' }
-                Add-Content -LiteralPath $HostsFile -Value "`r`n$HostsBegin`r`n$($list -join "`r`n")`r`n$HostsEnd" -Encoding Default
+                Add-Content -LiteralPath $HostsFile -Value "`r`n$HostsBegin`r`n$($list -join "`r`n")`r`n$HostsEnd" -Encoding Default -ErrorAction Stop
                 & $Ipconfig /flushdns | Out-Null
             }
         }
     }
 
-    Step 'Disk Temizleme arka planda başlatıldı' { Start-Process (Join-Path $Sys32 'cleanmgr.exe') '/d C: /VERYLOWDISK' -WindowStyle Hidden }
+    Step 'Disk Temizleme arka planda başlatıldı' { Start-Process (Join-Path $Sys32 'cleanmgr.exe') "/d $SysDrive /VERYLOWDISK" -WindowStyle Hidden -ErrorAction Stop }
     Log 'DISM bileşen temizliği çalışıyor (birkaç dakika sürebilir, en çok 30 dakika)…'
-    Step 'DISM bileşen temizliği' { Invoke-Timed $Dism '/Online /Cleanup-Image /StartComponentCleanup /Quiet' 1800 }
-    Log "Profil tamamlandı. Yedek: $Backup"
+    # WinUtil /ResetBase da ekler; o, yüklü güncellemelerin kaldırılmasını imkânsız kıldığı için bilerek eklenmez.
+    Step 'DISM bileşen temizliği' {
+        $code = Invoke-Timed $Dism '/Online /Cleanup-Image /StartComponentCleanup /Quiet' 1800
+        if ($code -notin 0, 3010) { throw ('DISM hata kodu 0x{0:X8}' -f $code) }
+    }
+    if ($script:Failures -gt 0) { Log "⚠ Profil $($script:Failures) hatayla tamamlandı (ayrıntılar yukarıda ✗ ile). Yedek: $Backup" }
+    else { Log "Profil tamamlandı. Yedek: $Backup" }
 }
 
 if ($MyInvocation.InvocationName -eq '.') { return }
@@ -713,14 +840,25 @@ try {
 
     Save-Backup ($Mode -eq 'Aggressive')
     if ($RestorePoint) {
-        Set-Reg 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore' 'SystemRestorePointCreationFrequency' 0
+        Save-RestoreState
+        Set-Reg $SrKey 'SystemRestorePointCreationFrequency' 0
         Log 'Sistem geri yükleme noktası oluşturuluyor…'
-        Step 'Geri yükleme noktası oluşturuldu' {
-            Enable-ComputerRestore -Drive "$SysDrive\" -ErrorAction SilentlyContinue
-            Checkpoint-Computer -Description 'UMToptimizer oncesi' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop
+        # İstenen geri yükleme noktası oluşmadıysa hiçbir ayar değiştirilmez (kullanıcı bu güvenceye dayanarak onay verdi).
+        # Checkpoint-Computer bazı durumlarda (sıklık sınırı, ilke) yalnızca uyarı yazıp döner; yeni nokta numarası denetlenir.
+        $last = Get-LastRestorePoint
+        try {
+            Enable-ComputerRestore -Drive "$SysDrive\" -ErrorAction Stop
+            Checkpoint-Computer -Description 'UMToptimizer oncesi' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop -WarningAction SilentlyContinue
+            if ((Get-LastRestorePoint) -le $last) { throw 'Windows yeni bir geri yükleme noktası oluşturmadı.' }
+            Log '✓ Geri yükleme noktası oluşturuldu'
+        } catch {
+            $why = $_.Exception.Message
+            Restore-RestoreState $script:Saved.SystemRestore
+            throw "Geri yükleme noktası oluşturulamadı; profil uygulanmadı: $why"
         }
     }
     Apply-Profile ($Mode -eq 'Aggressive')
+    if ($script:Failures -gt 0) { exit 5 }
     exit 0
 } catch {
     Log "HATA: $($_.Exception.Message)"

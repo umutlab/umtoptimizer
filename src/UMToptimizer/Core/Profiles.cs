@@ -49,7 +49,7 @@ public static class Profiles
     [
         new("standard", Platform.Windows, "Standart", "WinUtil Standard ön ayarı",
             "Chris Titus WinUtil'in Standard ön ayarındaki ayarların tamamı: etkinlik geçmişi, tüketici özellikleri, otomatik klasör türü algılama, WPBT, konum, telemetri, Teslim İyileştirme kapatılır; bazı hizmetler elle başlatmaya alınır, geçici dosyalar temizlenir, görev çubuğuna \"Görevi sonlandır\" eklenir.",
-            "Geçici dosyalar ve Windows bileşen önbelleği silinir (geri getirilemez). Diğer her değişiklik yedeklenir ve Geri yükleme ile varsayılana döner. BitLocker yalnızca ayrıca izin verirseniz kapatılır.",
+            "Geçici dosyalar, Disk Temizleme'nin sildikleri (Geri Dönüşüm Kutusu ve önceki Windows kurulumu dahil; önceki Windows sürümüne dönülemez) ve Windows bileşen önbelleği silinir (geri getirilemez). Diğer her değişiklik yedeklenir ve Geri yükleme ile varsayılana döner. BitLocker yalnızca ayrıca izin verirseniz kapatılır.",
             "Standard",
             "Gizlilik: telemetri, konum, etkinlik geçmişi, reklam kimliği kapatılır",
             "Hizmetler: DiagTrack, WerSvc, lfsvc, MapsBroker vb. WinUtil değerlerine alınır",
@@ -57,7 +57,7 @@ public static class Profiles
             "Yedek: kayıt defteri, hizmetler ve klasör görünümleri; isteğe bağlı geri yükleme noktası"),
         new("aggressive", Platform.Windows, "Agresif", "Standart + WinUtil Advanced",
             "Standart profilin tamamına ek olarak WinUtil Advanced ön ayarındakiler (Mağaza araması, klasik sağ tık menüsü, Pencere öğeleri, OneDrive, Windows AI/Recall) ile hazırda bekletme, IPv6/Teredo, ayrılmış depolama, Edge/Brave politikaları ve isteğe bağlı uygulamalar.",
-            "Edge, OneDrive, Copilot ve isteğe bağlı uygulamalar kaldırılır (Edge profili silinebilir). Geri yükleme bunları winget/Microsoft Store ile yeniden kurar; internet gerekir. IPv6 kapanır. Performans artışı garanti edilmez.",
+            "Edge, OneDrive, Copilot ve isteğe bağlı uygulamalar kaldırılır (Edge yer imleri ve parolaları silinmez). Geri yükleme bunları winget/Microsoft Store ile geri yüklemeyi yapan kullanıcı için yeniden kurar; internet gerekir. IPv6 kapanır. Performans artışı garanti edilmez.",
             "Aggressive",
             "Arayüz: klasik sağ tık menüsü, Pencere öğeleri ve Mağaza önerileri kapatılır",
             "Ağ: IPv6 ve Teredo devre dışı, hazırda bekletme kapalı",

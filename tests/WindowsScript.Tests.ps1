@@ -127,11 +127,12 @@ try {
     Check 'geçersiz yedek reddedildi (hata fırlatıldı)' $threw
     Check 'mevcut yedek olduğu gibi duruyor' ((Get-Content $Backup -Raw | ConvertFrom-Json).Registry[0] -eq 1)
 
-    Write-Host '12) Bozuk mevcut yedek "orijinal" sayılmaz'
+    Write-Host '12) Bozuk mevcut yedek "orijinal" sayılmaz: hiçbir şey değiştirilmeden durulur'
     Set-Content -LiteralPath $Backup -Value '{ yarım kalmış' -Encoding UTF8
-    Save-Backup
-    Check 'bozuk yedek ayrı dosyaya taşındı' ([bool](Get-ChildItem $tmp -Filter 'backup.json.corrupt-*'))
-    Check 'yeni yedek okunabiliyor' ($null -ne (Read-Backup $Backup))
+    $threw = $false; try { Save-Backup } catch { $threw = $_.Exception.Message -match 'okunamadı' }
+    Check 'bozuk yedekte Save-Backup hata fırlattı' $threw
+    Check 'bozuk yedeğin üzerine yeni (değişmiş) değerler yazılmadı' ((Get-Content $Backup -Raw) -match 'yarım kalmış')
+    Remove-Item $Backup -Force
 
     Write-Host '13) Sahiplik denetimi'
     if ($IsAdmin) { Check 'yönetici olarak yazdığımız dosya güvenilir sayılır' (Test-TrustedOwner $Backup) }
@@ -187,7 +188,7 @@ try {
     $evilReg = Join-Path $tmp 'bags-kotu-0.reg'
     Set-Content $evilReg -Encoding Unicode -Value "Windows Registry Editor Version 5.00`r`n`r`n[HKEY_CURRENT_USER\Software\UMToptimizerTest\Bags]`r`n`r`n[HKEY_CURRENT_USER\Software\UMToptimizerTest\Evil2]`r`n""x""=dword:00000001"
     $script:Failures = 0
-    Restore-Bags @([pscustomobject]@{ Key = $BagKeys[0]; File = 'bags-kotu-0.reg' }) 6>$null
+    Restore-Bags @([pscustomobject]@{ Key = $BagKeys[0]; File = 'bags-kotu-0.reg'; Hash = Get-Sha256 $evilReg }) 6>$null
     Check 'yabancı anahtar içeren .reg içe aktarılmadı' ((-not (Test-Path "$K\Evil2")) -and $script:Failures -eq 1)
     # Özeti doğru olsa bile ANSI (REGEDIT4) dosyası ya da boşlukla gizlenmiş başlık reddedilir.
     $ansi = Join-Path $tmp 'bags-ansi-0.reg'
@@ -199,6 +200,54 @@ try {
         [pscustomobject]@{ Key = $BagKeys[0]; File = 'bags-ansi-0.reg'; Hash = Get-Sha256 $ansi },
         [pscustomobject]@{ Key = $BagKeys[0]; File = 'bags-gizli-0.reg'; Hash = Get-Sha256 $hidden }) 6>$null
     Check 'ANSI/REGEDIT4 ve gizli başlıklı .reg reddedildi' ((-not (Test-Path "$K\Evil3")) -and (-not (Test-Path "$K\Evil4")) -and $script:Failures -eq 2)
+
+    Write-Host '21) Eski sürüm yedeği: tabloya yeni eklenen satırlar mevcut (orijinal) değerleriyle yedeğe eklenir'
+    Remove-Item $Backup, $UserBackup -Force -ErrorAction SilentlyContinue
+    New-Item $K -Force | Out-Null
+    New-ItemProperty $K -Name Existing -Value 7 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty $K -Name Yeni -Value 3 -PropertyType DWord -Force | Out-Null
+    Write-Backup ([ordered]@{ Version = 2; Registry = @(); Services = @() })
+    Write-Backup ([ordered]@{ Version = 2; Sid = $TargetSid; Registry = @([ordered]@{ Path = $K; Name = 'Existing'; KeyExisted = $true; Exists = $true; Kind = 'DWord'; Value = 1 }); Bags = @() }) $UserBackup
+    $Registry = @(, @('S', $K, 'Existing', 0)) + @(, @('S', $K, 'Yeni', 0))
+    Save-Backup 6>$null
+    $u21 = Get-Content $UserBackup -Raw | ConvertFrom-Json
+    Check 'yeni satır yedeğe eklendi (3)' (($u21.Registry | Where-Object Name -EQ Yeni).Value -eq 3)
+    Check 'eski satırın orijinal değeri değişmedi (1)' (($u21.Registry | Where-Object Name -EQ Existing).Value -eq 1)
+    Check 'kişisel yedek varken klasör görünümleri temizlenebilir' ($script:BagsSaved -eq $true)
+    Write-Backup ([ordered]@{ Version = 0; Registry = @([ordered]@{ Path = $K; Name = 'Existing'; KeyExisted = $true; Exists = $true; Kind = 'DWord'; Value = 1 }); Services = @() })
+    Remove-Item $UserBackup -Force
+    Save-Backup 6>$null
+    Check 'eski (sürüm 1) yedekte klasör görünümleri SİLİNMEZ (yedekleri yok)' ($script:BagsSaved -eq $false)
+    Check 'eski (sürüm 1) yedeğe de yeni satır eklendi' (((Get-Content $Backup -Raw | ConvertFrom-Json).Registry | Where-Object Name -EQ Yeni).Value -eq 3)
+
+    Write-Host '22) Okunamayan kayıt defteri anahtarı "yoktu" sayılmaz'
+    $locked = "$K\Kilitli"
+    New-Item $locked -Force | Out-Null
+    $acl22 = Get-Acl $locked
+    $rule22 = [Security.AccessControl.RegistryAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User, 'ReadKey', 'Deny')
+    $acl22.AddAccessRule($rule22); Set-Acl $locked $acl22
+    $threw = $false; try { Read-Reg $locked 'X' | Out-Null } catch { $threw = $true }
+    Check 'erişim reddedilen anahtarda Read-Reg hata fırlattı' $threw
+    # Okuma reddedildiği için Get-Acl kullanılamaz; sahip olarak yalnızca izin değiştirme hakkıyla açılıp kilit kaldırılır.
+    $h22 = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\UMToptimizerTest\Kilitli', [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [Security.AccessControl.RegistryRights]::ChangePermissions)
+    $acl22 = $h22.GetAccessControl([Security.AccessControl.AccessControlSections]::Access); $acl22.RemoveAccessRule($rule22) | Out-Null
+    $h22.SetAccessControl($acl22); $h22.Close()
+    Check 'kilit kaldırıldı (anahtar yeniden okunabiliyor)' ((Read-Reg $locked 'X').KeyExisted)
+    Check 'olmayan anahtar hâlâ KeyExisted=false döner' (-not (Read-Reg "$K\YokBoyle" 'X').KeyExisted)
+
+    Write-Host '24) (default) değeri: geri yüklemede silinir, bizim açtığımız anahtar kaldırılır'
+    $dk = "$K\Varsayilan"
+    $before24 = Read-Reg $dk '(default)'
+    Set-Reg $dk '(default)' ''
+    Check 'ön koşul: (default) yazıldı' ((Get-Item $dk).GetValueNames() -contains '')
+    $script:Failures = 0
+    Restore-Registry @([pscustomobject]$before24) @{ "$dk|(default)" = $true } | Out-Null
+    Check '(default) silindi ve boş anahtar kaldırıldı' ((-not (Test-Path $dk)) -and $script:Failures -eq 0)
+
+    Write-Host '23) Kaldırılacak uygulamalar yedeğe birleştirilerek yazılır'
+    Write-Backup ([ordered]@{ Version = 2; Registry = @(); RemovedApps = @('A') })
+    Add-RemovedApps 'B', 'A'
+    Check 'liste birleşti, tekrar yok' (((Get-Content $Backup -Raw | ConvertFrom-Json).RemovedApps -join ',') -eq 'A,B')
 
     Write-Host '19) Profil tablosu WinUtil Standard ön ayarını içerir'
     . $script -DataRoot $tmp
@@ -235,6 +284,17 @@ try {
     $script:untrusted = @('d')
     Protect-DataDir
     Check 'güvenilmeyen klasör kenara alındı, yenisi boş' ((-not (Test-Path $Backup)) -and [bool](Get-ChildItem $root20 -Filter 'UMToptimizer.untrusted-*'))
+    # Önceki çalıştırma ara klasördeyken kesildiyse yedek oradan geri alınır.
+    $script:untrusted = @()
+    Remove-Item $Data -Recurse -Force
+    $stage20 = "$Data.check-yarim"; New-ProtectedDir $stage20; New-ProtectedDir "$stage20\d"; Set-Content "$stage20\d\backup.json" '{"Registry":[]}'
+    Protect-DataDir 6>$null
+    Check 'yarıda kalan ara klasördeki yedek geri alındı' ((Test-Path $Backup) -and -not (Test-Path $stage20))
+}
+catch {
+    # Beklenmeyen bir hata kalan testleri atlatır; sessizce "hepsi geçti" denmemeli.
+    Write-Host "  ✗ BEKLENMEYEN HATA: $($_.Exception.Message) ($($_.InvocationInfo.PositionMessage))" -ForegroundColor Red
+    $fail++
 }
 finally {
     Remove-Item $K -Recurse -Force -ErrorAction SilentlyContinue

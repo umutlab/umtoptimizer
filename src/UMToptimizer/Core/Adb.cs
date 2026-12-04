@@ -53,7 +53,10 @@ public static partial class Adb
 
     private static string Exe => Path ?? throw new UserException("ADB bulunamadı. Android sayfasındaki \"ADB'yi indir\" düğmesini kullan.");
 
-    [GeneratedRegex(@"^[A-Za-z0-9._:\[\]%\-]{1,128}$")] private static partial Regex SerialRx();
+    [GeneratedRegex(@"^[A-Za-z0-9._:\[\]%\-]{1,128}\z")] private static partial Regex SerialRx();
+
+    /// <summary>Cihaz çıktısındaki ilerleme işaretçisi: 128 bit rastgele; cihaz tahmin edip sahte "bitti/başarısız" satırı basamaz.</summary>
+    internal static string NewMarker() => "@@" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
 
     public static bool IsSafeSerial(string? serial) => serial is { Length: > 0 } && serial[0] != '-' && SerialRx().IsMatch(serial);
 
