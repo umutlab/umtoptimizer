@@ -63,7 +63,7 @@ adb shell settings put global uclamp_min_latency_sensitive 40
 adb shell settings put global cpu_gpu_render_bridge_mode 1
 adb shell settings put global vendor.perf.test_avc 0
 adb shell settings put global vendor.perf.bgt.enable 1
-adb shell settings put system --user 0 tran_cpupower_mode 0
+adb shell settings put --user 0 system tran_cpupower_mode 0
 adb shell settings put global persist.sys.cpu_perf_mode 0
 adb shell settings put global sys.init.perf_lsm_hooks 0
 adb shell settings put global persist.sys.fuse.passthrough.enable true

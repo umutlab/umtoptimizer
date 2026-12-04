@@ -64,6 +64,9 @@ public sealed record ProcResult(int ExitCode, string Output);
 
 public static class Proc
 {
+    // Kötü niyetli ya da takılan bir cihaz sınırsız çıktı üreterek belleği/günlükleri dolduramasın.
+    internal const int MaxOutputChars = 4 * 1024 * 1024, MaxLineChars = 8 * 1024;
+
     public static async Task<ProcResult> RunAsync(string file, IEnumerable<string> args, string? stdin = null,
         Action<string>? onLine = null, CancellationToken ct = default)
     {
@@ -80,7 +83,12 @@ public static class Proc
         void Line(string? l)
         {
             if (l is null) return;
-            lock (output) output.AppendLine(l);
+            if (l.Length > MaxLineChars) l = l[..MaxLineChars] + "…";
+            lock (output)
+            {
+                if (output.Length > MaxOutputChars) return;
+                output.AppendLine(l);
+            }
             onLine?.Invoke(l);
         }
         p.OutputDataReceived += (_, e) => Line(e.Data);

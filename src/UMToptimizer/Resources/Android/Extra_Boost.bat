@@ -6,7 +6,7 @@ adb shell settings put global persist.sys.use_8bpp_alpha 1
 adb shell settings put global restricted_device_performance 0,0
 adb shell settings put global suspend.short_suspend_threshold_millis 8000
 
-adb shell cmd power set-fixed-performance-mode-enabled 0
+adb shell cmd power set-fixed-performance-mode-enabled false
 adb shell cmd power set-mode 0
 adb shell setprop debug.performance.tuning 1
 adb shell settings put global vidc.debug.perf.mode 1

@@ -13,6 +13,9 @@ public sealed record Setting(string Kind, string Ns, string Key, string? Value)
 
 public sealed class AndroidSnapshot
 {
+    /// <summary>Yedeği oluşturan biçim sürümü. 2: power/deviceidle/chain3 gibi durum komutları da yedekleniyor. Eski dosyalarda 0 okunur.</summary>
+    public const int CurrentVersion = 2;
+    public int Version { get; set; }
     public string Serial { get; set; } = "";
     public DateTimeOffset Created { get; set; } = DateTimeOffset.Now;
     public List<string> Profiles { get; set; } = [];
@@ -26,15 +29,65 @@ public sealed record ApplyResult(int Total, IReadOnlyList<string> Failed, int Un
 
 public static partial class Android
 {
-    [GeneratedRegex(@"^settings put (global|system|secure) (\S+)")] private static partial Regex SettingRx();
+    [GeneratedRegex(@"^settings (?:--user \d+ )?put (?:--user \d+ )?(global|system|secure) ([^\s\-]\S*)")] private static partial Regex SettingRx();
     [GeneratedRegex(@"^setprop (\S+)")] private static partial Regex PropRx();
     [GeneratedRegex(@"^(?:cmd )?device_config put (\S+) (\S+)")] private static partial Regex ConfigRx();
-    [GeneratedRegex(@"^[A-Za-z0-9_.:/\-]+$")] private static partial Regex SafeToken();
+    // \z: .NET'te $ sondaki \n'den önce de eşleşir; kurcalanmış yedekte "global\n" ikinci komut çalıştırabilirdi.
+    [GeneratedRegex(@"^[A-Za-z0-9_.:/][A-Za-z0-9_.:/\-]*\z")] private static partial Regex SafeToken();
+    [GeneratedRegex(@"^cmd power set-mode [01]$")] private static partial Regex PowerModeRx();
+    [GeneratedRegex(@"^cmd power set-fixed-performance-mode-enabled (?:true|false|0|1)$")] private static partial Regex FixedPerfRx();
+    [GeneratedRegex(@"^dumpsys deviceidle force-idle(?: deep| light)?$")] private static partial Regex ForceIdleRx();
+    [GeneratedRegex(@"^cmd looper_stats (?:enable|disable)$")] private static partial Regex LooperRx();
+    [GeneratedRegex(@"^cmd connectivity set-chain3-enabled (?:true|false)$")] private static partial Regex Chain3Rx();
+    [GeneratedRegex(@"^(?:pm|cmd package) (?:compile(?! .*--reset)(?: [A-Za-z0-9_.\-]+)+|bg-dexopt-job)\z")] private static partial Regex CompileRx();
+
+    // settings/prop/config dışındaki durum komutları: (eşleşme, tür, anahtar). Ns her zaman boş.
+    private static readonly (Func<Regex> Rx, string Kind, string Key)[] StateCommands =
+    [
+        (PowerModeRx, "power", "mode"),
+        (FixedPerfRx, "power", "fixed-performance"),
+        (ForceIdleRx, "deviceidle", "force"),
+        (LooperRx, "looper", "enabled"),
+        (Chain3Rx, "chain3", "enabled"),
+        (CompileRx, "compile", "all"),
+    ];
+
+    // Cihazdan okunan tek satırlık durumlar: SnapshotAsync bunları "@@tür|anahtar" bölümü olarak okur.
+    private const string StateReads =
+        "echo @@deviceidle\\|force; dumpsys deviceidle get force </dev/null 2>&1\n" +
+        "echo @@chain3\\|enabled; cmd connectivity get-chain3-enabled </dev/null 2>&1\n";
 
     internal static Setting? Target(string cmd) =>
         SettingRx().Match(cmd) is { Success: true } s ? new("settings", s.Groups[1].Value, s.Groups[2].Value, null) :
         PropRx().Match(cmd) is { Success: true } p ? new("prop", "", p.Groups[1].Value, null) :
-        ConfigRx().Match(cmd) is { Success: true } c ? new("config", c.Groups[1].Value, c.Groups[2].Value, null) : null;
+        ConfigRx().Match(cmd) is { Success: true } c ? new("config", c.Groups[1].Value, c.Groups[2].Value, null) :
+        StateCommands.FirstOrDefault(x => x.Rx().IsMatch(cmd)) is { Kind: not null } st ? new(st.Kind, "", st.Key, null) : null;
+
+    /// <summary>
+    /// Komut çalışmadan önceki durumu yedeğe yazılacak değere çevirir. Okunamayan durumlar
+    /// (fixed-performance, looper_stats) AOSP varsayılanına döner; null "ayar yoktu, sil" demektir.
+    /// </summary>
+    /// <param name="changedByOlderVersion">
+    /// Yedek, durum komutlarını yedeklemeyen eski bir sürümle profil uygulanmış cihaza ait: cihazdaki
+    /// güç/idle/chain3 durumu zaten değiştirilmiş olabilir, bu yüzden okunan değer yerine varsayılan yazılır.
+    /// </param>
+    internal static string? Capture(Setting t, IReadOnlyDictionary<string, string> current, bool changedByOlderVersion = false)
+    {
+        if (changedByOlderVersion && StateCommands.Any(x => x.Kind == t.Kind))
+            return Capture(t, new Dictionary<string, string>());
+        var read = current.GetValueOrDefault(t.Id);
+        return (t.Kind, t.Key) switch
+        {
+            ("power", "mode") => current.GetValueOrDefault("settings|global|low_power") == "1" ? "1" : "0",
+            ("power", "fixed-performance") => "false",
+            ("deviceidle", "force") => read == "true" ? "true" : "false",
+            ("looper", "enabled") => "true",
+            ("chain3", "enabled") => read == "chain:enabled" ? "true" : "false",
+            ("compile", "all") => "reset",
+            ("prop", _) => read,
+            _ => read == "null" ? null : read,
+        };
+    }
 
     internal static string SnapshotFile(string serial)
     {
@@ -71,8 +124,11 @@ public static partial class Android
     {
         if (s is null || !Adb.IsSafeSerial(s.Serial)) return null;
         s.Profiles = (s.Profiles ?? []).Where(p => p is not null).ToList();
-        s.Values = (s.Values ?? []).Where(kv => kv.Value is { Kind: not null, Ns: not null, Key: not null })
-            .ToDictionary(kv => kv.Value.Id, kv => kv.Value);
+        // Elle düzenlenmiş dosyada aynı ayar iki kez geçebilir; ilk kayıt tutulur, uygulama çökmez.
+        var values = new Dictionary<string, Setting>();
+        foreach (var kv in s.Values ?? [])
+            if (kv.Value is { Kind: not null, Ns: not null, Key: not null } v) values.TryAdd(v.Id, v);
+        s.Values = values;
         return s;
     }
 
@@ -94,7 +150,7 @@ public static partial class Android
         if (cmds.Count == 0) throw new UserException("Bu profilde çalıştırılacak komut yok.");
         var (undoable, added) = await SnapshotAsync(serial, profile, cmds, ct);
 
-        var mark = "@@" + Random.Shared.Next().ToString("x8");
+        var mark = Adb.NewMarker();
         var script = new StringBuilder();
         for (var i = 0; i < cmds.Count; i++)
             script.Append($"echo {mark}:{i}\n{cmds[i]} </dev/null 2>&1 || echo {mark}:F{i}\n");
@@ -154,11 +210,15 @@ public static partial class Android
                 current[$"config|{line[..s]}|{line[(s + 1)..e]}"] = line[(e + 1)..];
             else if (section is "global" or "system" or "secure" && line.IndexOf('=') is var eq and > 0)
                 current[$"settings|{section}|{line[..eq]}"] = line[(eq + 1)..];
+            else if (section.IndexOf('|') is var bar and > 0 && line.Trim().Length > 0)
+                current.TryAdd($"{section[..bar]}||{section[(bar + 1)..]}", line.Trim());
         }
         return current;
     }
 
-    internal static bool IsCompleteRead(Dictionary<string, string> current) =>
+    /// <param name="needsConfig">Profil device_config değiştiriyorsa liste de okunmuş olmalı; yoksa ayarlar "yoktu" sanılıp geri yüklemede silinirdi.</param>
+    internal static bool IsCompleteRead(Dictionary<string, string> current, bool needsConfig = false) =>
+        (!needsConfig || current.Keys.Any(k => k.StartsWith("config|", StringComparison.Ordinal))) &&
         current.Keys.Any(k => k.StartsWith("settings|global|", StringComparison.Ordinal)) &&
         current.Keys.Any(k => k.StartsWith("settings|system|", StringComparison.Ordinal)) &&
         current.Keys.Any(k => k.StartsWith("settings|secure|", StringComparison.Ordinal)) &&
@@ -183,17 +243,19 @@ public static partial class Android
         var targets = cmds.Select(Target).OfType<Setting>().ToList();
         var r = await Adb.ShellAsync(serial,
             "echo @@global; settings list global\necho @@system; settings list system\necho @@secure; settings list secure\n" +
-            "echo @@prop; getprop\necho @@config; device_config list\necho @@done\nexit\n", ct: ct);
+            "echo @@prop; getprop\necho @@config; device_config list\n" + StateReads + "echo @@done\nexit\n", ct: ct);
         if (!r.Output.Contains("@@done", StringComparison.Ordinal))
             throw new UserException("Cihaz ayarları okunamadı; hiçbir değişiklik yapılmadı. Kabloyu ve telefondaki USB hata ayıklama iznini kontrol et.");
 
         var current = ParseCurrent(r.Output);
-        if (!IsCompleteRead(current))
+        if (!IsCompleteRead(current, needsConfig: targets.Any(t => t.Kind == "config")))
             throw new UserException("Cihazın mevcut ayarları tam okunamadı; yedek alınamayacağı için hiçbir değişiklik yapılmadı. Kabloyu çıkarıp takıp tekrar dene.");
         var added = new HashSet<string>(StringComparer.Ordinal);
+        var olderVersion = snap.Version < AndroidSnapshot.CurrentVersion && snap.Profiles.Count > 0;
         foreach (var t in targets)
             if (!snap.Values.ContainsKey(t.Id) && added.Add(t.Id))
-                snap.Values[t.Id] = t with { Value = current.TryGetValue(t.Id, out var v) && !(t.Kind != "prop" && v == "null") ? v : null };
+                snap.Values[t.Id] = t with { Value = Capture(t, current, olderVersion) };
+        snap.Version = AndroidSnapshot.CurrentVersion;
         if (!snap.Profiles.Contains(profile.Name)) snap.Profiles.Add(profile.Name);
         Save(snap);
         return (targets.Count, added);
@@ -202,7 +264,21 @@ public static partial class Android
     public static string? RestoreCommand(Setting v)
     {
         if (v.Kind is null || v.Ns is null || v.Key is null) return null;
+        if (StateCommands.Any(x => x.Kind == v.Kind))
+            return v.Ns.Length > 0 ? null : (v.Kind, v.Key, v.Value) switch
+            {
+                ("power", "mode", "0" or "1") => $"cmd power set-mode {v.Value}",
+                ("power", "fixed-performance", "true" or "false") => $"cmd power set-fixed-performance-mode-enabled {v.Value}",
+                ("deviceidle", "force", "false") => "dumpsys deviceidle unforce",
+                ("deviceidle", "force", "true") => "dumpsys deviceidle force-idle",
+                ("looper", "enabled", "true") => "cmd looper_stats enable",
+                ("looper", "enabled", "false") => "cmd looper_stats disable",
+                ("chain3", "enabled", "true" or "false") => $"cmd connectivity set-chain3-enabled {v.Value}",
+                ("compile", "all", "reset") => "pm compile --reset -a",
+                _ => null,
+            };
         if (!SafeToken().IsMatch(v.Key) || (v.Ns.Length > 0 && !SafeToken().IsMatch(v.Ns))) return null;
+        if (v.Kind == "settings" && v.Ns is not ("global" or "system" or "secure")) return null;
         if ((v.Kind == "prop") != (v.Ns.Length == 0)) return null;
         if (v.Value is { } value && value.AsSpan().IndexOfAny('\n', '\r', '\0') >= 0) return null;
         static string Q(string s) => "'" + s.Replace("'", "'\\''") + "'";
@@ -217,15 +293,35 @@ public static partial class Android
         };
     }
 
+    /// <summary>Geri yükleme sırası: hızlı ayarlar önce, dakikalar süren yeniden derleme en sonda; güvensiz girdiler (Cmd null) en sonda.</summary>
+    /// <remarks>
+    /// Yalnızca bir profilin gerçekten değiştirdiği hedefler geri yazılır: kurcalanmış bir yedek, profilde hiç
+    /// geçmeyen ayarları (ör. adb_enabled) telefona yazdıramaz.
+    /// </remarks>
+    internal static List<(Setting Setting, string? Cmd)> RestorePlan(IEnumerable<Setting> values, IReadOnlySet<string>? allowed = null)
+    {
+        allowed ??= KnownTargets.Value;
+        return values.Select(v => (Setting: v, Cmd: allowed.Contains(v.Id) ? RestoreCommand(v) : null))
+            .OrderBy(x => x.Cmd is null ? 2 : x.Setting.Kind == "compile" ? 1 : 0)
+            .ToList();
+    }
+
+    private static readonly Lazy<HashSet<string>> KnownTargets = new(() =>
+        Profiles.For(Platform.Android).SelectMany(p => p.Commands).Select(Target).OfType<Setting>().Select(t => t.Id).ToHashSet(StringComparer.Ordinal));
+
     public static async Task<int> RestoreAsync(string serial, Action<string>? log = null, CancellationToken ct = default)
     {
         var snap = LoadSnapshot(serial) ?? throw new UserException("Bu cihaz için kayıtlı yedek yok.");
-        var all = snap.Values.Values.Select(v => (Setting: v, Cmd: RestoreCommand(v))).ToList();
+        var all = RestorePlan(snap.Values.Values);
         var items = all.Where(x => x.Cmd is not null).ToList();
         var skipped = all.Where(x => x.Cmd is null).Select(x => x.Setting).ToList();
-        if (skipped.Count > 0) log?.Invoke($"{skipped.Count} yedek girdisi güvenli biçimde geri yazılamadığı için atlandı (yedekte saklanıyor).");
+        // İzin listesine uymayan girdi (kurcalanmış ya da eski sürümün ürettiği) hiçbir zaman geri yazılamaz: günlüğe
+        // yazılır ve yedekten çıkarılır, yoksa her geri yüklemede yeniden "atlandı" denir. İzinli ama değeri güvenle
+        // komuta dönüştürülemeyen girdi ise ilk değerin tek kaydıdır; yedekte saklanır.
+        foreach (var s in skipped) log?.Invoke($"✗ Güvenli biçimde geri yazılamayan yedek girdisi atlandı: {s.Id}");
+        var kept = skipped.Where(s => KnownTargets.Value.Contains(s.Id)).ToList();
 
-        var mark = "@@" + Random.Shared.Next().ToString("x8");
+        var mark = Adb.NewMarker();
         var failed = new HashSet<int>();
         var finished = false;
         var script = string.Concat(items.Select((x, i) => $"{x.Cmd} </dev/null >/dev/null 2>&1 || echo {mark}:F{i}\n")) + $"echo {mark}:END\nexit\n";
@@ -239,14 +335,14 @@ public static partial class Android
 
         if (!finished) throw new UserException("Cihazla bağlantı yarıda kesildi; yedek korunuyor, tekrar deneyebilirsin.");
         log?.Invoke($"{items.Count - failed.Count:N0}/{items.Count:N0} ayar geri yüklendi.");
-        if (failed.Count == 0 && skipped.Count == 0)
+        if (failed.Count == 0 && kept.Count == 0)
         {
             try { File.Delete(FindFile(serial)); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
         else
         {
-            snap.Values = items.Where((_, i) => failed.Contains(i)).Select(x => x.Setting).Concat(skipped).ToDictionary(s => s.Id);
+            snap.Values = items.Where((_, i) => failed.Contains(i)).Select(x => x.Setting).Concat(kept).ToDictionary(s => s.Id);
             Save(snap);
         }
         return failed.Count + skipped.Count;

@@ -47,21 +47,21 @@ public static class Profiles
 {
     public static IReadOnlyList<Profile> All { get; } =
     [
-        new("standard", Platform.Windows, "Standart", "Güvenli temel ayarlar",
-            "Telemetri, etkinlik geçmişi, konum ve tüketici özelliklerini kapatır; bazı arka plan hizmetlerini sınırlar, geçici dosyaları temizler ve hazırda bekletmeyi kapatır.",
-            "Hazırda bekletme kapanır; geçici dosyalar ve Windows bileşen önbelleği silinir (geri getirilemez). BitLocker yalnızca ayrıca izin verirseniz kapatılır.",
+        new("standard", Platform.Windows, "Standart", "WinUtil Standard ön ayarı",
+            "Chris Titus WinUtil'in Standard ön ayarındaki ayarların tamamı: etkinlik geçmişi, tüketici özellikleri, otomatik klasör türü algılama, WPBT, konum, telemetri, Teslim İyileştirme kapatılır; bazı hizmetler elle başlatmaya alınır, geçici dosyalar temizlenir, görev çubuğuna \"Görevi sonlandır\" eklenir.",
+            "Geçici dosyalar, Disk Temizleme'nin sildikleri (Geri Dönüşüm Kutusu ve önceki Windows kurulumu dahil; önceki Windows sürümüne dönülemez) ve Windows bileşen önbelleği silinir (geri getirilemez). Diğer her değişiklik yedeklenir ve Geri yükleme ile varsayılana döner. BitLocker yalnızca ayrıca izin verirseniz kapatılır.",
             "Standard",
-            "Gizlilik: telemetri, konum, etkinlik geçmişi kapatılır",
-            "Hizmetler: DiagTrack, WerSvc, lfsvc vb. devre dışı",
+            "Gizlilik: telemetri, konum, etkinlik geçmişi, reklam kimliği kapatılır",
+            "Hizmetler: DiagTrack, WerSvc, lfsvc, MapsBroker vb. WinUtil değerlerine alınır",
             "Temizlik: TEMP, Disk Temizleme, DISM bileşen temizliği",
-            "Yedek: kayıt defteri + hizmet yedeği, isteğe bağlı geri yükleme noktası"),
-        new("aggressive", Platform.Windows, "Agresif", "Standart + ileri seviye",
-            "Standart profilin tamamına ek olarak arayüz animasyonları, bildirimler, IPv6/Teredo, Edge/Brave politikaları, Windows AI bileşenleri ve isteğe bağlı uygulamalarda kapsamlı değişiklik yapar.",
-            "Edge, OneDrive, Copilot ve isteğe bağlı uygulamalar kaldırılır (Edge profili silinebilir). IPv6 ve bildirim merkezi kapanır. Kaldırılan uygulamalar geri alınamaz; performans artışı garanti edilmez.",
+            "Yedek: kayıt defteri, hizmetler ve klasör görünümleri; isteğe bağlı geri yükleme noktası"),
+        new("aggressive", Platform.Windows, "Agresif", "Standart + WinUtil Advanced",
+            "Standart profilin tamamına ek olarak WinUtil Advanced ön ayarındakiler (Mağaza araması, klasik sağ tık menüsü, Pencere öğeleri, OneDrive, Windows AI/Recall) ile hazırda bekletme, IPv6/Teredo, ayrılmış depolama, Edge/Brave politikaları ve isteğe bağlı uygulamalar.",
+            "Edge, OneDrive, Copilot ve isteğe bağlı uygulamalar kaldırılır (Edge yer imleri ve parolaları silinmez). Geri yükleme bunları winget/Microsoft Store ile geri yüklemeyi yapan kullanıcı için yeniden kurar; internet gerekir. IPv6 kapanır. Performans artışı garanti edilmez.",
             "Aggressive",
-            "Arayüz: animasyon, gölge, Aero Peek kapatılır",
-            "Ağ: IPv6 ve Teredo devre dışı",
-            "Kaldırma: Edge, OneDrive, Copilot, Haberler, Hava Durumu vb.",
+            "Arayüz: klasik sağ tık menüsü, Pencere öğeleri ve Mağaza önerileri kapatılır",
+            "Ağ: IPv6 ve Teredo devre dışı, hazırda bekletme kapalı",
+            "Kaldırma: Edge, OneDrive, Copilot, Haberler, Hava Durumu vb. (geri yüklemede yeniden kurulur)",
             "Hosts: Adobe engelleme listesi (geri yüklemede temizlenir)"),
 
         new("balanced", Platform.Android, "Balanced", "Günlük kullanım",
@@ -87,7 +87,7 @@ public static class Profiles
             "Vulkan desteği zayıf cihazlarda grafik hatası veya kararsızlık yapabilir.", "Vulkan.bat"),
         new("compile", Platform.Android, "Compile", "Uygulama derleme",
             "Tüm uygulamalar için 'everything' derlemesini ve arka plan dexopt işini başlatır.",
-            "Uzun sürer; pil, ısı ve depolama kullanır. Derleme durumu otomatik geri alınamaz.", "Compile.bat"),
+            "Uzun sürer; pil, ısı ve depolama kullanır. Geri yükleme derlemeyi kurulum hâline sıfırlar (pm compile --reset; uzun sürer).", "Compile.bat"),
     ];
 
     public static IEnumerable<Profile> For(Platform p) => All.Where(x => x.Platform == p);
