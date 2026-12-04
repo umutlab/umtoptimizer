@@ -98,13 +98,18 @@ Uzun süren adımlar süre sınırıyla çalışır: Recall kapatma en çok 5, O
 | **Extra Boost** | Yüksek performans | 197 |
 | **Hardware** | Donanım hızlandırma | 35 |
 | **Lite PS** | Hafif güç tasarrufu | 80 |
-| **Power Saving** | Güç tasarrufu | 127 |
+| **Power Saving** | Güç tasarrufu | 126 |
 | **Qualcomm only** | Qualcomm işlemcili cihazlar | 11 |
 | **Vulkan** | Vulkan çizim yolu | 13 |
-| **Compile** | Uygulamaları önceden derleme (geri alınamaz) | 2 |
+| **Compile** | Uygulamaları önceden derleme (geri yüklemede kurulum hâline sıfırlanır) | 2 |
 
 - Bir profil tek bir ADB oturumunda çalışır.
-- Komutların %95'inden fazlası (`settings`, `setprop`, `device_config`) uygulama öncesi değerleri yedeklendiği için geri alınabilir.
+- Profillerdeki komutların **tamamı** yedeklenir ve geri alınabilir:
+  - `settings`, `setprop`, `device_config`: uygulama öncesi değerleri okunup aynen geri yazılır.
+  - `cmd power set-mode` (pil tasarrufu) ve `dumpsys deviceidle force-idle`: önceki durum okunur, geri yüklemede o duruma dönülür (`unforce` vb.).
+  - `cmd connectivity set-chain3-enabled`: önceki durum `get-chain3-enabled` ile okunur.
+  - `cmd looper_stats` ve sabit performans modu: Android bu durumları okumaya izin vermediği için AOSP varsayılanına (açık / kapalı) döndürülür.
+  - `pm compile` / `bg-dexopt-job`: geri yüklemede `pm compile --reset -a` ile kurulum hâline döner (uzun sürer, öğrenilmiş derleme profilleri sıfırlanır).
 - Okuma eksik dönerse (ayar bölümü boş ya da okunamazsa) hiçbir değişiklik yapılmaz.
 
 **Cihaz algılama:** Telefon takılınca otomatik algılanır. Uygulama `adb track-devices` akışını dinler ve listeyi ayrıca 10 saniyede bir yeniden sorar. Telefon yine de görünmezse **Cihazı bağla** düğmesi listeyi yeniler, gerekirse ADB sunucusunu yeniden başlatır ve sonucu söyler (bağlandı / telefonda izin bekliyor / bulunamadı).

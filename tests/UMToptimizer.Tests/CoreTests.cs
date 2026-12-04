@@ -49,11 +49,19 @@ public sealed class ProfileTests
     public void Find_ReturnsNull_ForUnknown() => Assert.Null(Profiles.Find(Platform.Android, "yok"));
 
     [Fact]
-    public void MostAndroidCommands_AreUndoable()
+    public void EveryAndroidCommand_IsBackedUpAndUndoable()
     {
-        var all = Profiles.For(Platform.Android).SelectMany(p => p.Commands).ToList();
-        var ratio = all.Count(c => Android.Target(c) is not null) / (double)all.Count;
-        Assert.True(ratio > 0.95, $"Geri alınabilir oran: {ratio:P1}");
+        var missing = Profiles.For(Platform.Android).SelectMany(p => p.Commands).Where(c => Android.Target(c) is null).ToList();
+        Assert.True(missing.Count == 0, "Yedeklenmeyen komutlar:\n" + string.Join('\n', missing));
+    }
+
+    [Fact]
+    public void EveryAndroidBackupTarget_HasARestorableKeyAndNamespace()
+    {
+        var bad = Profiles.For(Platform.Android).SelectMany(p => p.Commands)
+            .Where(c => Android.Target(c) is { } t && Android.RestoreCommand(t with { Value = "1" }) is null && Android.RestoreCommand(t with { Value = "true" }) is null && Android.RestoreCommand(t with { Value = "reset" }) is null)
+            .ToList();
+        Assert.True(bad.Count == 0, "Geri yazılamayacak hedefler:\n" + string.Join('\n', bad));
     }
 
     [Fact]
@@ -200,13 +208,70 @@ public sealed class AdbParsingTests
     [InlineData("setprop debug.hwui.renderer skiavk", "prop||debug.hwui.renderer")]
     [InlineData("device_config put runtime_native usap_pool_enabled true", "config|runtime_native|usap_pool_enabled")]
     [InlineData("cmd device_config put activity_manager max_cached_processes 32", "config|activity_manager|max_cached_processes")]
+    [InlineData("settings put --user 0 global sqlite_compatibility_wal_flags a=1,b=2", "settings|global|sqlite_compatibility_wal_flags")]
+    [InlineData("settings --user 0 put secure foo 1", "settings|secure|foo")]
+    [InlineData("cmd power set-mode 1", "power||mode")]
+    [InlineData("cmd power set-mode 0", "power||mode")]
+    [InlineData("cmd power set-fixed-performance-mode-enabled false", "power||fixed-performance")]
+    [InlineData("dumpsys deviceidle force-idle", "deviceidle||force")]
+    [InlineData("cmd looper_stats disable", "looper||enabled")]
+    [InlineData("cmd connectivity set-chain3-enabled false", "chain3||enabled")]
+    [InlineData("pm compile -a -f -m everything", "compile||all")]
+    [InlineData("pm bg-dexopt-job", "compile||all")]
     public void Target_RecognizesUndoableCommands(string cmd, string id) => Assert.Equal(id, Android.Target(cmd)?.Id);
 
     [Theory]
-    [InlineData("pm compile -a -f -m everything")]
-    [InlineData("cmd power set-mode 1")]
-    [InlineData("dumpsys deviceidle force-idle")]
+    [InlineData("cmd wifi set-poll-rssi-interval-msecs 5000")]
+    [InlineData("pm compile --reset -a")]
+    [InlineData("pm compile -a ; reboot")]
+    [InlineData("settings put system --user 0 foo 0")]
+    [InlineData("reboot")]
     public void Target_ReturnsNull_ForNonUndoable(string cmd) => Assert.Null(Android.Target(cmd));
+
+    [Theory]
+    [InlineData("power||mode", "settings|global|low_power", "1", "1")]
+    [InlineData("power||mode", "settings|global|low_power", "0", "0")]
+    [InlineData("power||mode", "yok", "", "0")]
+    [InlineData("deviceidle||force", "deviceidle||force", "true", "true")]
+    [InlineData("deviceidle||force", "yok", "", "false")]
+    [InlineData("chain3||enabled", "chain3||enabled", "chain:enabled", "true")]
+    [InlineData("chain3||enabled", "chain3||enabled", "Unknown command", "false")]
+    [InlineData("power||fixed-performance", "yok", "", "false")]
+    [InlineData("looper||enabled", "yok", "", "true")]
+    [InlineData("compile||all", "yok", "", "reset")]
+    [InlineData("settings|global|foo", "settings|global|foo", "5", "5")]
+    [InlineData("settings|global|foo", "settings|global|foo", "null", null)]
+    [InlineData("settings|global|foo", "yok", "", null)]
+    [InlineData("prop||debug.x", "prop||debug.x", "null", "null")]
+    public void Capture_StoresThePreviousStateOrTheSystemDefault(string id, string readKey, string readValue, string? expected)
+    {
+        var parts = id.Split('|');
+        var current = new Dictionary<string, string> { [readKey] = readValue };
+        Assert.Equal(expected, Android.Capture(new(parts[0], parts[1], parts[2], null), current));
+    }
+
+    [Theory]
+    [InlineData("power||mode", "0")]
+    [InlineData("deviceidle||force", "false")]
+    [InlineData("chain3||enabled", "false")]
+    public void Capture_ForSnapshotFromOlderVersion_UsesDefaultInsteadOfAlreadyChangedState(string id, string expected)
+    {
+        var parts = id.Split('|');
+        var current = new Dictionary<string, string> { ["settings|global|low_power"] = "1", ["deviceidle||force"] = "true", ["chain3||enabled"] = "chain:enabled" };
+        Assert.Equal(expected, Android.Capture(new(parts[0], parts[1], parts[2], null), current, changedByOlderVersion: true));
+    }
+
+    [Fact]
+    public void Capture_ForSnapshotFromOlderVersion_StillReadsSettings() =>
+        Assert.Equal("5", Android.Capture(new("settings", "global", "foo", null), new Dictionary<string, string> { ["settings|global|foo"] = "5" }, changedByOlderVersion: true));
+
+    [Fact]
+    public void ParseCurrent_ReadsSingleValueStateSections()
+    {
+        var map = Android.ParseCurrent("@@deviceidle|force\ntrue\n@@chain3|enabled\nchain:disabled\nfazla satır\n@@done\n");
+        Assert.Equal("true", map["deviceidle||force"]);
+        Assert.Equal("chain:disabled", map["chain3||enabled"]);
+    }
 
     [Fact]
     public void ParseCurrent_ReadsAllSections()
@@ -243,6 +308,15 @@ public sealed class RestoreCommandTests
     [InlineData("settings", "system", "foo", "it's", "settings put system foo 'it'\\''s'")]
     [InlineData("config", "ns", "k", null, "device_config delete ns k")]
     [InlineData("prop", "", "debug.x", null, "setprop debug.x ''")]
+    [InlineData("power", "", "mode", "0", "cmd power set-mode 0")]
+    [InlineData("power", "", "mode", "1", "cmd power set-mode 1")]
+    [InlineData("power", "", "fixed-performance", "false", "cmd power set-fixed-performance-mode-enabled false")]
+    [InlineData("deviceidle", "", "force", "false", "dumpsys deviceidle unforce")]
+    [InlineData("deviceidle", "", "force", "true", "dumpsys deviceidle force-idle")]
+    [InlineData("looper", "", "enabled", "true", "cmd looper_stats enable")]
+    [InlineData("chain3", "", "enabled", "false", "cmd connectivity set-chain3-enabled false")]
+    [InlineData("chain3", "", "enabled", "true", "cmd connectivity set-chain3-enabled true")]
+    [InlineData("compile", "", "all", "reset", "pm compile --reset -a")]
     public void RestoreCommand_BuildsQuotedCommand(string kind, string ns, string key, string? value, string expected)
         => Assert.Equal(expected, Android.RestoreCommand(new(kind, ns, key, value)));
 
@@ -255,12 +329,48 @@ public sealed class RestoreCommandTests
     [InlineData("settings", "", "x", "1")]
     [InlineData("prop", "global", "x", "1")]
     [InlineData("settings", "global", "x", "1\nreboot")]
+    [InlineData("power", "", "mode", "2")]
+    [InlineData("power", "", "mode", "1; reboot")]
+    [InlineData("power", "x", "mode", "1")]
+    [InlineData("power", "", "bilinmeyen", "1")]
+    [InlineData("deviceidle", "", "force", "evet")]
+    [InlineData("chain3", "", "enabled", "")]
+    [InlineData("compile", "", "all", "everything")]
+    [InlineData("settings", "global\n", "reboot", "1")]
+    [InlineData("settings", "global", "reboot\n", "1")]
+    [InlineData("config", "ns\n", "k", "1")]
+    [InlineData("prop", "", "debug.x\n", "1")]
+    [InlineData("settings", "bilinmeyen", "x", "1")]
+    [InlineData("settings", "global", "--user", "1")]
+    [InlineData("config", "-ns", "k", "1")]
     public void RestoreCommand_RejectsUnsafeInput(string kind, string ns, string key, string value)
         => Assert.Null(Android.RestoreCommand(new(kind, ns, key, value)));
 
     [Fact]
     public void RestoreCommand_NullFieldsFromTamperedJson_DoNotThrow() =>
         Assert.Null(Android.RestoreCommand(new(null!, null!, null!, null)));
+
+    [Fact]
+    public void RestorePlan_RunsSlowRecompileLast_AndKeepsUnsafeEntriesAside()
+    {
+        var plan = Android.RestorePlan([
+            new("compile", "", "all", "reset"),
+            new("settings", "global", "a", "1"),
+            new("settings", "global", "x; reboot", "1"),
+            new("deviceidle", "", "force", "false"),
+        ], allowed: new HashSet<string> { "compile||all", "settings|global|a", "settings|global|x; reboot", "deviceidle||force" });
+        Assert.Equal(["settings put global a '1'", "dumpsys deviceidle unforce", "pm compile --reset -a", null], plan.Select(p => p.Cmd));
+    }
+
+    [Fact]
+    public void RestorePlan_RefusesKeysNoProfileEverChanged()
+    {
+        var plan = Android.RestorePlan([
+            new("settings", "global", "adb_enabled", "0"),
+            new("settings", "global", "burn_in_protection", "0"),
+        ]);
+        Assert.Equal(["settings put global burn_in_protection '0'", null], plan.Select(p => p.Cmd));
+    }
 
     [Fact]
     public void RestoreCommand_ValueInjection_IsQuoted()

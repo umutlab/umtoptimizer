@@ -503,7 +503,7 @@
                                         <TextBlock Text="&#xE8EA;" Style="{StaticResource Glyph}" FontSize="22" Margin="0,2,14,0"/>
                                         <StackPanel>
                                             <TextBlock Text="Android cihazlar" Style="{StaticResource H2}"/>
-                                            <TextBlock Style="{StaticResource Muted}" Text="Geri yüklemek için cihaz bağlı ve yetkili olmalı. Derleme gibi bazı komutlar geri alınamaz."/>
+                                            <TextBlock Style="{StaticResource Muted}" Text="Geri yüklemek için cihaz bağlı ve yetkili olmalı. Derleme sıfırlaması birkaç dakika sürebilir."/>
                                         </StackPanel>
                                     </DockPanel>
                                     <ListBox ItemsSource="{Binding Snapshots}" SelectedItem="{Binding Snapshot}" AutomationProperties.Name="Android yedekleri"
