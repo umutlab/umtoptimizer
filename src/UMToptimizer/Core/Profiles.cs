@@ -87,7 +87,7 @@ public static class Profiles
             "Vulkan desteği zayıf cihazlarda grafik hatası veya kararsızlık yapabilir.", "Vulkan.bat"),
         new("compile", Platform.Android, "Compile", "Uygulama derleme",
             "Tüm uygulamalar için 'everything' derlemesini ve arka plan dexopt işini başlatır.",
-            "Uzun sürer; pil, ısı ve depolama kullanır. Derleme durumu otomatik geri alınamaz.", "Compile.bat"),
+            "Uzun sürer; pil, ısı ve depolama kullanır. Geri yükleme derlemeyi kurulum hâline sıfırlar (pm compile --reset; uzun sürer).", "Compile.bat"),
     ];
 
     public static IEnumerable<Profile> For(Platform p) => All.Where(x => x.Platform == p);
