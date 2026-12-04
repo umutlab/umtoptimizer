@@ -32,7 +32,7 @@ adb shell settings put global uclamp_min_high_scheduling_group 10
 adb shell settings put global uclamp_min_top_app 15
 adb shell settings put global uclamp_min_latency_sensitive 20
 
-adb shell cmd power set-fixed-performance-mode-enabled 0
+adb shell cmd power set-fixed-performance-mode-enabled false
 adb shell cmd power set-mode 1
 adb shell setprop debug.performance.tuning 2
 adb shell settings put global persist.sys.powmillet.enable true
@@ -121,7 +121,6 @@ adb shell settings put global sem_low_heat_mode 1
 
 adb shell settings put global network_avoid_bad_wifi 0
 adb shell settings put global network_watchlist_enabled 0
-adb shell cmd wifi set-poll-rssi-interval-msecs 5000
 
 adb shell settings put global persist.vendor.qcomsysd.enabled 0
 adb shell settings put global vendor.hwc.dpp.downscale 4

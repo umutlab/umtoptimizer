@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Security.Principal;
@@ -49,11 +49,19 @@ public sealed class ProfileTests
     public void Find_ReturnsNull_ForUnknown() => Assert.Null(Profiles.Find(Platform.Android, "yok"));
 
     [Fact]
-    public void MostAndroidCommands_AreUndoable()
+    public void EveryAndroidCommand_IsBackedUpAndUndoable()
     {
-        var all = Profiles.For(Platform.Android).SelectMany(p => p.Commands).ToList();
-        var ratio = all.Count(c => Android.Target(c) is not null) / (double)all.Count;
-        Assert.True(ratio > 0.95, $"Geri alınabilir oran: {ratio:P1}");
+        var missing = Profiles.For(Platform.Android).SelectMany(p => p.Commands).Where(c => Android.Target(c) is null).ToList();
+        Assert.True(missing.Count == 0, "Yedeklenmeyen komutlar:\n" + string.Join('\n', missing));
+    }
+
+    [Fact]
+    public void EveryAndroidBackupTarget_HasARestorableKeyAndNamespace()
+    {
+        var bad = Profiles.For(Platform.Android).SelectMany(p => p.Commands)
+            .Where(c => Android.Target(c) is { } t && Android.RestoreCommand(t with { Value = "1" }) is null && Android.RestoreCommand(t with { Value = "true" }) is null && Android.RestoreCommand(t with { Value = "reset" }) is null)
+            .ToList();
+        Assert.True(bad.Count == 0, "Geri yazılamayacak hedefler:\n" + string.Join('\n', bad));
     }
 
     [Fact]
@@ -113,6 +121,7 @@ public sealed class DebloatTests
     [InlineData("com.a b", false)]
     [InlineData("-k", false)]
     [InlineData("com.a$(id)", false)]
+    [InlineData("com.a\n", false)]
     public void IsSafePackage_AllowsOnlyPackageCharacters(string? name, bool safe) => Assert.Equal(safe, Debloat.IsSafePackage(name));
 
     [Theory]
@@ -187,6 +196,7 @@ public sealed class AdbParsingTests
     [InlineData("-s", false)]
     [InlineData("a b", false)]
     [InlineData("a;reboot", false)]
+    [InlineData("abc\n", false)]
     [InlineData("", false)]
     [InlineData(null, false)]
     public void IsSafeSerial_AllowsOnlyPlainTokens(string? serial, bool expected) => Assert.Equal(expected, Adb.IsSafeSerial(serial));
@@ -200,13 +210,70 @@ public sealed class AdbParsingTests
     [InlineData("setprop debug.hwui.renderer skiavk", "prop||debug.hwui.renderer")]
     [InlineData("device_config put runtime_native usap_pool_enabled true", "config|runtime_native|usap_pool_enabled")]
     [InlineData("cmd device_config put activity_manager max_cached_processes 32", "config|activity_manager|max_cached_processes")]
+    [InlineData("settings put --user 0 global sqlite_compatibility_wal_flags a=1,b=2", "settings|global|sqlite_compatibility_wal_flags")]
+    [InlineData("settings --user 0 put secure foo 1", "settings|secure|foo")]
+    [InlineData("cmd power set-mode 1", "power||mode")]
+    [InlineData("cmd power set-mode 0", "power||mode")]
+    [InlineData("cmd power set-fixed-performance-mode-enabled false", "power||fixed-performance")]
+    [InlineData("dumpsys deviceidle force-idle", "deviceidle||force")]
+    [InlineData("cmd looper_stats disable", "looper||enabled")]
+    [InlineData("cmd connectivity set-chain3-enabled false", "chain3||enabled")]
+    [InlineData("pm compile -a -f -m everything", "compile||all")]
+    [InlineData("pm bg-dexopt-job", "compile||all")]
     public void Target_RecognizesUndoableCommands(string cmd, string id) => Assert.Equal(id, Android.Target(cmd)?.Id);
 
     [Theory]
-    [InlineData("pm compile -a -f -m everything")]
-    [InlineData("cmd power set-mode 1")]
-    [InlineData("dumpsys deviceidle force-idle")]
+    [InlineData("cmd wifi set-poll-rssi-interval-msecs 5000")]
+    [InlineData("pm compile --reset -a")]
+    [InlineData("pm compile -a ; reboot")]
+    [InlineData("settings put system --user 0 foo 0")]
+    [InlineData("reboot")]
     public void Target_ReturnsNull_ForNonUndoable(string cmd) => Assert.Null(Android.Target(cmd));
+
+    [Theory]
+    [InlineData("power||mode", "settings|global|low_power", "1", "1")]
+    [InlineData("power||mode", "settings|global|low_power", "0", "0")]
+    [InlineData("power||mode", "yok", "", "0")]
+    [InlineData("deviceidle||force", "deviceidle||force", "true", "true")]
+    [InlineData("deviceidle||force", "yok", "", "false")]
+    [InlineData("chain3||enabled", "chain3||enabled", "chain:enabled", "true")]
+    [InlineData("chain3||enabled", "chain3||enabled", "Unknown command", "false")]
+    [InlineData("power||fixed-performance", "yok", "", "false")]
+    [InlineData("looper||enabled", "yok", "", "true")]
+    [InlineData("compile||all", "yok", "", "reset")]
+    [InlineData("settings|global|foo", "settings|global|foo", "5", "5")]
+    [InlineData("settings|global|foo", "settings|global|foo", "null", null)]
+    [InlineData("settings|global|foo", "yok", "", null)]
+    [InlineData("prop||debug.x", "prop||debug.x", "null", "null")]
+    public void Capture_StoresThePreviousStateOrTheSystemDefault(string id, string readKey, string readValue, string? expected)
+    {
+        var parts = id.Split('|');
+        var current = new Dictionary<string, string> { [readKey] = readValue };
+        Assert.Equal(expected, Android.Capture(new(parts[0], parts[1], parts[2], null), current));
+    }
+
+    [Theory]
+    [InlineData("power||mode", "0")]
+    [InlineData("deviceidle||force", "false")]
+    [InlineData("chain3||enabled", "false")]
+    public void Capture_ForSnapshotFromOlderVersion_UsesDefaultInsteadOfAlreadyChangedState(string id, string expected)
+    {
+        var parts = id.Split('|');
+        var current = new Dictionary<string, string> { ["settings|global|low_power"] = "1", ["deviceidle||force"] = "true", ["chain3||enabled"] = "chain:enabled" };
+        Assert.Equal(expected, Android.Capture(new(parts[0], parts[1], parts[2], null), current, changedByOlderVersion: true));
+    }
+
+    [Fact]
+    public void Capture_ForSnapshotFromOlderVersion_StillReadsSettings() =>
+        Assert.Equal("5", Android.Capture(new("settings", "global", "foo", null), new Dictionary<string, string> { ["settings|global|foo"] = "5" }, changedByOlderVersion: true));
+
+    [Fact]
+    public void ParseCurrent_ReadsSingleValueStateSections()
+    {
+        var map = Android.ParseCurrent("@@deviceidle|force\ntrue\n@@chain3|enabled\nchain:disabled\nfazla satır\n@@done\n");
+        Assert.Equal("true", map["deviceidle||force"]);
+        Assert.Equal("chain:disabled", map["chain3||enabled"]);
+    }
 
     [Fact]
     public void ParseCurrent_ReadsAllSections()
@@ -243,6 +310,15 @@ public sealed class RestoreCommandTests
     [InlineData("settings", "system", "foo", "it's", "settings put system foo 'it'\\''s'")]
     [InlineData("config", "ns", "k", null, "device_config delete ns k")]
     [InlineData("prop", "", "debug.x", null, "setprop debug.x ''")]
+    [InlineData("power", "", "mode", "0", "cmd power set-mode 0")]
+    [InlineData("power", "", "mode", "1", "cmd power set-mode 1")]
+    [InlineData("power", "", "fixed-performance", "false", "cmd power set-fixed-performance-mode-enabled false")]
+    [InlineData("deviceidle", "", "force", "false", "dumpsys deviceidle unforce")]
+    [InlineData("deviceidle", "", "force", "true", "dumpsys deviceidle force-idle")]
+    [InlineData("looper", "", "enabled", "true", "cmd looper_stats enable")]
+    [InlineData("chain3", "", "enabled", "false", "cmd connectivity set-chain3-enabled false")]
+    [InlineData("chain3", "", "enabled", "true", "cmd connectivity set-chain3-enabled true")]
+    [InlineData("compile", "", "all", "reset", "pm compile --reset -a")]
     public void RestoreCommand_BuildsQuotedCommand(string kind, string ns, string key, string? value, string expected)
         => Assert.Equal(expected, Android.RestoreCommand(new(kind, ns, key, value)));
 
@@ -255,12 +331,48 @@ public sealed class RestoreCommandTests
     [InlineData("settings", "", "x", "1")]
     [InlineData("prop", "global", "x", "1")]
     [InlineData("settings", "global", "x", "1\nreboot")]
+    [InlineData("power", "", "mode", "2")]
+    [InlineData("power", "", "mode", "1; reboot")]
+    [InlineData("power", "x", "mode", "1")]
+    [InlineData("power", "", "bilinmeyen", "1")]
+    [InlineData("deviceidle", "", "force", "evet")]
+    [InlineData("chain3", "", "enabled", "")]
+    [InlineData("compile", "", "all", "everything")]
+    [InlineData("settings", "global\n", "reboot", "1")]
+    [InlineData("settings", "global", "reboot\n", "1")]
+    [InlineData("config", "ns\n", "k", "1")]
+    [InlineData("prop", "", "debug.x\n", "1")]
+    [InlineData("settings", "bilinmeyen", "x", "1")]
+    [InlineData("settings", "global", "--user", "1")]
+    [InlineData("config", "-ns", "k", "1")]
     public void RestoreCommand_RejectsUnsafeInput(string kind, string ns, string key, string value)
         => Assert.Null(Android.RestoreCommand(new(kind, ns, key, value)));
 
     [Fact]
     public void RestoreCommand_NullFieldsFromTamperedJson_DoNotThrow() =>
         Assert.Null(Android.RestoreCommand(new(null!, null!, null!, null)));
+
+    [Fact]
+    public void RestorePlan_RunsSlowRecompileLast_AndKeepsUnsafeEntriesAside()
+    {
+        var plan = Android.RestorePlan([
+            new("compile", "", "all", "reset"),
+            new("settings", "global", "a", "1"),
+            new("settings", "global", "x; reboot", "1"),
+            new("deviceidle", "", "force", "false"),
+        ], allowed: new HashSet<string> { "compile||all", "settings|global|a", "settings|global|x; reboot", "deviceidle||force" });
+        Assert.Equal(["settings put global a '1'", "dumpsys deviceidle unforce", "pm compile --reset -a", null], plan.Select(p => p.Cmd));
+    }
+
+    [Fact]
+    public void RestorePlan_RefusesKeysNoProfileEverChanged()
+    {
+        var plan = Android.RestorePlan([
+            new("settings", "global", "adb_enabled", "0"),
+            new("settings", "global", "burn_in_protection", "0"),
+        ]);
+        Assert.Equal(["settings put global burn_in_protection '0'", null], plan.Select(p => p.Cmd));
+    }
 
     [Fact]
     public void RestoreCommand_ValueInjection_IsQuoted()
@@ -319,6 +431,17 @@ public sealed class SnapshotSafetyTests
         Assert.False(Android.IsCompleteRead(Read(full.Replace("c=3", "Exception occurred while executing 'list'"))));
         Assert.False(Android.IsCompleteRead(Read(full.Replace("[ro.x]: [y]\n", ""))));
         Assert.False(Android.IsCompleteRead(Read("@@done")));
+    }
+
+    [Fact]
+    public void IsCompleteRead_WhenProfileChangesDeviceConfig_RequiresConfigList()
+    {
+        const string noConfig = "@@global\na=1\n@@system\nb=2\n@@secure\nc=3\n@@prop\n[ro.x]: [y]\n@@config\nException occurred\n@@done";
+        const string withConfig = "@@global\na=1\n@@system\nb=2\n@@secure\nc=3\n@@prop\n[ro.x]: [y]\n@@config\ngame_overlay/x=1\n@@done";
+        // device_config okunamadıysa ayarlar "yoktu" sanılır ve geri yüklemede silinirdi.
+        Assert.False(Android.IsCompleteRead(Read(noConfig), needsConfig: true));
+        Assert.True(Android.IsCompleteRead(Read(noConfig), needsConfig: false));
+        Assert.True(Android.IsCompleteRead(Read(withConfig), needsConfig: true));
     }
 
     [Fact]
@@ -505,5 +628,166 @@ public sealed class WindowsScriptTests
             if (!tamper) Assert.Contains("Yönetici yetkisi gerekli", output);
         }
         finally { Directory.Delete(dir, true); }
+    }
+}
+
+public sealed class WindowsRestoreTests
+{
+    [Fact]
+    public void ReadBackupInfo_FindsPerUserBackup_WhenMachineBackupIsMissing()
+    {
+        var dir = Directory.CreateTempSubdirectory("umt-winbak-").FullName;
+        try
+        {
+            Assert.Null(WindowsTweaks.ReadBackupInfo(dir, "S-1-5-21-1-2-3-1001"));
+
+            File.WriteAllText(Path.Combine(dir, "user-S-1-5-21-1-2-3-1001.json"), """{"Registry":[]}""");
+            var info = WindowsTweaks.ReadBackupInfo(dir, "S-1-5-21-1-2-3-1001");
+            Assert.NotNull(info);
+            Assert.False(info.HadBitLocker);
+            Assert.Null(WindowsTweaks.ReadBackupInfo(dir, "S-1-5-21-9-9-9-1002"));
+
+            File.WriteAllText(Path.Combine(dir, "backup.json"), """{"Registry":[],"BitLockerWasOn":true}""");
+            Assert.True(WindowsTweaks.ReadBackupInfo(dir, "S-1-5-21-9-9-9-1002")?.HadBitLocker);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void ExitError_PartialRestore_SaysBackupWasKept()
+    {
+        Assert.Null(WindowsTweaks.ExitError(0));
+        Assert.IsType<OperationCanceledException>(WindowsTweaks.ExitError(2));
+        var e = Assert.IsType<UserException>(WindowsTweaks.ExitError(4));
+        Assert.Contains("Yedek silinmedi", e.Message);
+        Assert.Contains("tamamlanamadı", WindowsTweaks.ExitError(1)!.Message);
+    }
+
+    [Fact]
+    public void ExitError_ApplyWithFailures_IsReportedNotSilentSuccess()
+    {
+        var e = Assert.IsType<UserException>(WindowsTweaks.ExitError(WindowsTweaks.AppliedWithErrors));
+        Assert.Contains("hatayla", e.Message);
+        Assert.Contains("Geri yükleme", e.Message);
+    }
+
+    [Fact]
+    public void ReinstallPlan_UsesOnlyKnownIds_AndNeverPassesBackupTextToWinget()
+    {
+        var plan = AppReinstall.Plan(["Microsoft.BingNews", "microsoft.bingnews", "OneDrive", "Edge", "--source evil", "Microsoft.Unknown"]);
+
+        Assert.Equal(["Microsoft.BingNews", "OneDrive", "Edge"], plan.Select(s => s.Name));
+        Assert.Equal(["install", "--id", "9WZDNCRFHVFW", "--source", "msstore"], plan[0].Args.Take(5));
+        Assert.Equal(["install", "--id", "Microsoft.OneDrive", "--source", "winget"], plan[1].Args.Take(5));
+        Assert.Equal("Microsoft.Edge", plan[2].Args[2]);
+        Assert.DoesNotContain(plan.SelectMany(s => s.Args), a => a.Contains("evil") || a.Contains("Unknown"));
+    }
+
+    [Theory]
+    [InlineData("""{"Registry":[],"RemovedApps":["Microsoft.Todos",5,"Edge"]}""", 2)]
+    [InlineData("""{"Registry":[]}""", 0)]
+    [InlineData("""{"RemovedApps":"Edge"}""", 0)]
+    [InlineData("bozuk {", 0)]
+    public void ReadRemoved_ToleratesOldOrCorruptBackups(string json, int expected)
+    {
+        var file = Path.Combine(Directory.CreateTempSubdirectory("umt-removed-").FullName, "backup.json");
+        try
+        {
+            File.WriteAllText(file, json);
+            Assert.Equal(expected, AppReinstall.ReadRemoved(file).Count);
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(file)!, true); }
+    }
+
+    [Fact]
+    public void EveryAppTheScriptRemoves_CanBeReinstalled()
+    {
+        var script = WindowsTweaks.Script;
+        var start = script.IndexOf("$OptionalApps =", StringComparison.Ordinal);
+        var end = script.IndexOf("function ", start, StringComparison.Ordinal);
+        var removeCalls = System.Text.RegularExpressions.Regex.Matches(script, @"Remove-Apps '([^']+)'").Select(m => m.Groups[1].Value);
+        var names = System.Text.RegularExpressions.Regex.Matches(script[start..end], "'([^']+)'").Select(m => m.Groups[1].Value).Concat(removeCalls).ToList();
+
+        Assert.True(names.Count >= 10);
+        Assert.All(names, n => Assert.True(AppReinstall.StoreIds.ContainsKey(n), $"{n} için Store kimliği yok: geri yüklemede kurulamaz"));
+    }
+}
+
+public sealed class AuthenticodeTests
+{
+    private static readonly string DotnetExe = Environment.ProcessPath is { } p && Path.GetFileName(p).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase)
+        ? p : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet", "dotnet.exe");
+
+    [Fact]
+    public void IsSignedBy_AcceptsOnlyTheExpectedPublisher()
+    {
+        Assert.True(File.Exists(DotnetExe), "dotnet.exe bulunamadı (ön koşul)");
+        Assert.True(Authenticode.IsSignedBy(DotnetExe, ".NET"));
+        Assert.False(Authenticode.IsSignedBy(DotnetExe, ShutUp10.Publisher));
+        Assert.False(Authenticode.IsSignedBy(DotnetExe, ".NE"));
+    }
+
+    [Fact]
+    public void IsSignedBy_RejectsUnsignedTamperedAndMissingFiles()
+    {
+        var dir = Directory.CreateTempSubdirectory("umt-sig-").FullName;
+        try
+        {
+            var unsigned = Path.Combine(dir, "OOSU10.exe");
+            File.WriteAllBytes(unsigned, [0x4D, 0x5A, 0, 0]);
+            Assert.False(Authenticode.IsSignedBy(unsigned, ShutUp10.Publisher));
+
+            var tampered = Path.Combine(dir, "tampered.exe");
+            var bytes = File.ReadAllBytes(DotnetExe);
+            bytes[bytes.Length / 3] ^= 0xFF;
+            File.WriteAllBytes(tampered, bytes);
+            Assert.False(Authenticode.IsSignedBy(tampered, ".NET"));
+
+            Assert.False(Authenticode.IsSignedBy(Path.Combine(dir, "yok.exe"), ".NET"));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void ShutUp10_DownloadsOnlyFromTheOfficialHttpsAddress()
+    {
+        Assert.Equal("https://dl5.oo-software.com/files/ooshutup10/OOSU10.exe", ShutUp10.Url);
+        Assert.StartsWith(AppPaths.Root, ShutUp10.ExePath);
+    }
+}
+
+public sealed class SnapshotRobustnessTests
+{
+    [Fact]
+    public void LoadSnapshot_WithDuplicateEntries_DoesNotCrash_AndKeepsOneValue()
+    {
+        const string serial = "dup-test-serial";
+        var file = Android.SnapshotFile(serial);
+        File.WriteAllText(file, """
+            {"Version":2,"Serial":"dup-test-serial","Profiles":[],"Values":{
+              "a":{"Kind":"setting","Ns":"global","Key":"x","Value":"1"},
+              "b":{"Kind":"setting","Ns":"global","Key":"x","Value":"2"}}}
+            """);
+        try
+        {
+            var snap = Android.LoadSnapshot(serial);
+            Assert.NotNull(snap);
+            Assert.Single(snap.Values);
+        }
+        finally { File.Delete(file); }
+    }
+}
+
+public sealed class TerminalOutputTests
+{
+    [Fact]
+    public void ForTerminal_StripsEscapeSequences_KeepsTextAndNewlines()
+    {
+        var cleaned = Cli.ForTerminal("ok\u001b]0;pwned\u0007\u009b31m\nsatır\tson");
+        Assert.DoesNotContain('\u001b', cleaned);
+        Assert.DoesNotContain('\u0007', cleaned);
+        Assert.DoesNotContain('\u009b', cleaned);
+        Assert.Contains("\nsatır\tson", cleaned);
+        Assert.StartsWith("ok", cleaned);
     }
 }

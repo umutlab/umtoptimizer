@@ -227,6 +227,20 @@
                                     </Border>
                                     <Button Content="Profili uygula" Style="{DynamicResource AccentButtonStyle}" HorizontalAlignment="Right" Padding="28,8" Margin="0,4,0,8"
                                             Command="{Binding ApplyWindowsCommand}" IsEnabled="{Binding CanApplyWindows}"/>
+                                    <Border Style="{StaticResource Card}">
+                                        <DockPanel>
+                                            <TextBlock Text="&#xE72E;" Style="{StaticResource Glyph}" FontSize="22" Margin="0,2,14,0" VerticalAlignment="Top"/>
+                                            <Button DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,0,0" Padding="18,8"
+                                                    Content="O&amp;O ShutUp10++ indir ve çalıştır" Command="{Binding RunShutUp10Command}" IsEnabled="{Binding Idle}"
+                                                    AutomationProperties.Name="O&amp;O ShutUp10++ uygulamasını indir ve çalıştır"
+                                                    AutomationProperties.HelpText="Resmî siteden indirilir, imzası doğrulanır ve açılır"/>
+                                            <StackPanel>
+                                                <TextBlock Text="Ek gizlilik ayarları: O&amp;O ShutUp10++" Style="{StaticResource H2}"/>
+                                                <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap"
+                                                           Text="Ücretsiz araç oo-software.com'dan arka planda indirilir, O&amp;O Software GmbH imzası doğrulanır ve açılır. Kurulum gerekmez; ayarları kendi penceresinden seçersin. Bu aracın değişiklikleri UMToptimizer yedeğine girmez; geri almak için aracın Actions (Eylemler) menüsündeki geri alma seçeneğini kullan."/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Border>
                                 </StackPanel>
                             </ScrollViewer>
                         </Grid>
@@ -503,7 +517,7 @@
                                         <TextBlock Text="&#xE8EA;" Style="{StaticResource Glyph}" FontSize="22" Margin="0,2,14,0"/>
                                         <StackPanel>
                                             <TextBlock Text="Android cihazlar" Style="{StaticResource H2}"/>
-                                            <TextBlock Style="{StaticResource Muted}" Text="Geri yüklemek için cihaz bağlı ve yetkili olmalı. Derleme gibi bazı komutlar geri alınamaz."/>
+                                            <TextBlock Style="{StaticResource Muted}" Text="Geri yüklemek için cihaz bağlı ve yetkili olmalı. Derleme sıfırlaması birkaç dakika sürebilir."/>
                                         </StackPanel>
                                     </DockPanel>
                                     <ListBox ItemsSource="{Binding Snapshots}" SelectedItem="{Binding Snapshot}" AutomationProperties.Name="Android yedekleri"
