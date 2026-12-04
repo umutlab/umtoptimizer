@@ -1,4 +1,4 @@
-﻿param([string]$Version = '4.1.2', [switch]$SkipTests, [switch]$NoSetup)
+﻿param([string]$Version = '4.2.0', [switch]$SkipTests, [switch]$NoSetup)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Geçersiz sürüm: $Version (örnek: 4.0.0)" }

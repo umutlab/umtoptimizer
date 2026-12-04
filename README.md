@@ -50,15 +50,15 @@
 
 | Dosya | Açıklama |
 |---|---|
-| `UMToptimizer-Setup-4.1.2.exe` | Kurulum sihirbazı. "Yalnızca benim için" seçilirse yönetici izni istemez. İsteğe bağlı olarak ADB'yi de indirir. |
-| `UMToptimizer-4.1.2-portable.exe` | Kurulum gerektirmeyen tek dosya. |
+| `UMToptimizer-Setup-4.2.0.exe` | Kurulum sihirbazı. "Yalnızca benim için" seçilirse yönetici izni istemez. İsteğe bağlı olarak ADB'yi de indirir. |
+| `UMToptimizer-4.2.0-portable.exe` | Kurulum gerektirmeyen tek dosya. |
 
 - **Gereksinim:** Windows 10 1809 veya üzeri, x64. .NET kurulu olması gerekmez (self-contained).
 - **SmartScreen:** Dosyalar imzalı değildir; "bilinmeyen yayımcı" uyarısında **Ek bilgi → Yine de çalıştır** seçin.
 - **Doğrulama:** Sürüm dosyaları bu depodaki kaynaktan GitHub Actions ile derlenir ([release.yml](.github/workflows/release.yml)). İndirdiğiniz dosyanın özetini sürüm notlarındaki SHA-256 değeriyle karşılaştırabilirsiniz:
 
   ```powershell
-  Get-FileHash .\UMToptimizer-4.1.2-portable.exe
+  Get-FileHash .\UMToptimizer-4.2.0-portable.exe
   ```
 
 ## Özellikler
@@ -177,13 +177,29 @@ UMToptimizer yönetici yetkisiyle sistem ayarlarına dokunduğu için güvenlik,
 
 - Sürüm dosyaları kod imzalı değildir. `platform-tools` paketi için Google sabit bir özet yayımlamaz (güven HTTPS'e dayanır).
 - Adobe engelleme listesi üçüncü taraf bir depodan, sabit bir commit'ten alınır; hosts dosyası sistem ANSI kod sayfasıyla yeniden yazılır.
-- Mevcut bir yedek varken yeni sürümde tabloya eklenen ayarlar yedeğe eklenmez.
+- O&O ShutUp10++ ve ADB imza denetimi çevrimdışı da çalışsın diye sertifika iptal listesine bakmaz.
 - Başka bir yönetici hesabıyla yükseltmede betik kullanıcının kayıt defteri kovanına (`HKEY_USERS\<SID>`) yönetici olarak yazar.
 - Aynı kullanıcının yükseltilmemiş ve yükseltilmiş süreçleri arasındaki sınır (UAC) güvenlik sınırı sayılmaz.
 
 Güvenlik açığı bildirmek için lütfen [Issues](https://github.com/umutlab/umtoptimizer/issues) üzerinden ayrıntı vermeden iletişime geçin.
 
 ## Sürüm geçmişi
+
+### 4.2.0
+
+Windows profilleri WinUtil ön ayarlarına göre yeniden kuruldu, her değişiklik geri alınabilir oldu, O&O ShutUp10++ düğmesi eklendi ve tam güvenlik / sessiz hata denetimi yapıldı. Ayrıntılı liste: [docs/release-notes/v4.2.0.md](docs/release-notes/v4.2.0.md).
+
+| Konu | Değişiklik |
+|---|---|
+| Windows profilleri | Standart = WinUtil "Standard" ön ayarının tamamı; Agresif = Standart + WinUtil "Advanced" ve ek ayarlar. |
+| Yedek | Kişisel ayarlar kullanıcıya özel dosyada; klasör görünümleri `.reg` (SHA-256 denetimli); Sistem Koruması, geri yükleme noktası sıklığı ve hazırda bekletme de geri alınır. Eski yedeklere yeni ayarların ilk değerleri eklenir. |
+| Uygulamalar | Kaldırılanlar geri yüklemede winget / Microsoft Store ile yeniden kurulur; liste kaldırmadan önce yedeğe yazılır. Edge kaldırılırken profil silinmez. |
+| Hata bildirimi | Kısmi hatalı uygulama uyarıyla biter (çıkış kodu 5). Bozuk yedek, oluşturulamayan geri yükleme noktası ya da okunamayan ayar varsa hiçbir şey değiştirilmez. Dış programların çıkış kodları denetlenir. |
+| O&O ShutUp10++ | Resmî adresten sessiz indirme, Authenticode + yayıncı adı doğrulaması, kilitli dosyadan ve boş klasörden başlatma. |
+| Android | Profillerdeki tüm komutlar yedeklenir ve geri alınır; `device_config` okunamazsa profil uygulanmaz; kurcalanmış girdiler yedekten çıkarılır. |
+| Güvenlik | Yollar ortam değişkenlerinden alınmaz; veri klasörü yarışsız korunur; `Windows\Temp` temizliği özyinelemesiz; ADB paketindeki tüm dosyalar imza denetimli; `\z` ile satır sonu enjeksiyonu kapatıldı; terminal çıktısı arındırılır. |
+| Testler | 196 C# testi, 24 grupluk PowerShell testi; test betiği beklenmeyen hatada başarı bildirmez. |
+| Sürüm notları | GitHub sürüm açıklamasındaki Türkçe karakter bozulması giderildi. |
 
 ### 4.1.2
 
@@ -256,7 +272,7 @@ Sürüm 4'te ayrıca yönetici betiğinin kullanıcı klasörlerinde dosya silme
 | Yüksek | Debloat iptal edildikten sonraki yeniden taramaya süre sınırı ekle; kablo çekilmişse arayüz "meşgul" kalmasın. |
 | Orta | Derleme hattında Inno Setup sürümünü sabitle; sürüm dosyalarını imzala. |
 | Orta | Cihaz listesi güncellemelerini sıraya koy; eski liste yenisinin üzerine yazmasın. |
-| Orta | Windows adımlarında dış programların çıkış kodunu denetle (`powercfg`, `netsh`, DISM). |
+| Orta | Kaldırılan uygulamaları tüm kullanıcılar için yeniden hazırla (şu an yalnızca geri yüklemeyi yapan kullanıcıya kurulur). |
 | Düşük | Android listelerindeki yazım hatalı ve çelişen komutları temizle; `errors.log` için boyut sınırı ekle. |
 
 ## Geliştirme
@@ -269,7 +285,7 @@ winget install Microsoft.DotNet.SDK.10 JRSoftware.InnoSetup
 .\build.ps1 -NoSetup
 ```
 
-- `.\build.ps1`: test → publish → `dist\UMToptimizer-Setup-4.1.2.exe` + `.sha256`
+- `.\build.ps1`: test → publish → `dist\UMToptimizer-Setup-4.2.0.exe` + `.sha256`
 - `.\build.ps1 -NoSetup`: Inno Setup olmadan test → `publish\UMToptimizer.exe`
 - `v1.2.3` biçiminde bir etiket gönderildiğinde GitHub Actions test eder, derler ve sürümü otomatik yayımlar.
 

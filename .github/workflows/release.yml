@@ -35,8 +35,9 @@ jobs:
           $version = $env:TAG -replace '^v', ''
           .\build.ps1 -Version $version
 
+      # pwsh: Windows PowerShell 5.1 BOM'suz UTF-8 betiği ANSI okur ve Türkçe karakterleri bozar.
       - name: Taşınabilir exe + özetler
-        shell: powershell
+        shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $version = $env:TAG -replace '^v', ''
@@ -52,10 +53,12 @@ jobs:
             "Neler değişti, güvenlik notları ve bilinen sınırlamalar: [README](https://github.com/$env:GITHUB_REPOSITORY/blob/$env:TAG/README.md)", "",
             "### SHA-256", '```'
           ) + (Get-Content dist\*.sha256) + '```'
-          Set-Content notes.md $notes -Encoding UTF8
+          $details = "docs\release-notes\$env:TAG.md"
+          if (Test-Path $details) { $notes = $notes + '' + (Get-Content $details -Encoding utf8) }
+          Set-Content notes.md $notes -Encoding utf8NoBOM
 
       - name: GitHub Release
-        shell: powershell
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
