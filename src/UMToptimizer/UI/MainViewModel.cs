@@ -36,6 +36,7 @@ public class Backend
     public virtual IReadOnlyDictionary<string, DateTimeOffset> DebloatHistory(string serial) => Debloat.History(serial);
     public virtual UadEntry? DescribePackage(string package) => Debloat.Catalog.GetValueOrDefault(package);
     public virtual Task InstallAdbAsync(IProgress<double> progress, CancellationToken ct) => Adb.InstallAsync(progress, ct);
+    public virtual Task RunShutUp10Async(IProgress<double> progress, Action<string> log, CancellationToken ct) => ShutUp10.RunAsync(progress, log, ct);
     public virtual void SaveAdbPath(string file) => Adb.SavePath(file);
     public virtual void OpenFolder(string path) => Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { path } })?.Dispose();
 }
@@ -68,6 +69,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         RestoreWindowsCommand = new(() => Safe(RestoreWindowsAsync));
         RestoreAndroidCommand = new(() => Safe(RestoreAndroidAsync));
         InstallAdbCommand = new(() => Safe(InstallAdbAsync));
+        RunShutUp10Command = new(() => Safe(RunShutUp10Async));
         ConnectDeviceCommand = new(() => Safe(ConnectDeviceAsync));
         CancelCommand = new(() => { try { _op?.Cancel(); } catch (ObjectDisposedException) { } });
         OpenLogsCommand = new(() => Try(() => _backend.OpenFolder(AppPaths.Logs)));
@@ -90,6 +92,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public Command RestoreWindowsCommand { get; }
     public Command RestoreAndroidCommand { get; }
     public Command InstallAdbCommand { get; }
+    public Command RunShutUp10Command { get; }
     public Command ConnectDeviceCommand { get; }
     public Command CancelCommand { get; }
     public Command OpenLogsCommand { get; }
@@ -344,7 +347,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
     private async Task RestoreWindowsAsync()
     {
         if (!CanRestoreWindows || _winBackup is not { } backup) return;
-        if (!await ConfirmAsync("Windows ayarları geri yüklensin mi?", "Ayarlar ilk profil uygulamasından önceki hâline döner. Kaldırılan uygulamalar ve silinen dosyalar geri gelmez.\n\nWindows yönetici izni isteyecek.", "Geri yükle")) return;
+        if (!await ConfirmAsync("Windows ayarları geri yüklensin mi?", "Ayarlar ilk profil uygulamasından önceki hâline döner. Agresif profilin kaldırdığı uygulamalar winget/Microsoft Store ile yeniden kurulur; silinen geçici dosyalar geri gelmez.\n\nWindows yönetici izni isteyecek.", "Geri yükle")) return;
         var bitLocker = backup.HadBitLocker &&
             await ConfirmAsync("BitLocker yeniden açılsın mı?", "Profil uygulanmadan önce BitLocker açıktı. Yeniden etkinleştirmek sürücüyü tekrar şifreler.", "Yeniden aç");
         await RunAsync("Windows · Geri yükleme", cancellable: false, async ct =>
@@ -371,6 +374,12 @@ public sealed partial class MainViewModel : Observable, IDisposable
     {
         await _backend.InstallAdbAsync(new InlineProgress(ReportProgress), ct);
         return new(NoticeKind.Success, "ADB kuruldu. Telefonu USB ile bağlayabilirsin.");
+    });
+
+    private Task RunShutUp10Async() => RunAsync("O&O ShutUp10++ indiriliyor", cancellable: true, async ct =>
+    {
+        await _backend.RunShutUp10Async(new InlineProgress(ReportProgress), Log, ct);
+        return new(NoticeKind.Success, "O&O ShutUp10++ açıldı. Ayarları onun penceresinden seçebilirsin.");
     });
 
     private async Task ConnectDeviceAsync()

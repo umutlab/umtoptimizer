@@ -33,6 +33,8 @@ internal sealed class FakeBackend : Backend
     public override Task<int> RestoreAndroidAsync(string serial, Action<string> log, CancellationToken ct) { Calls.Add("restore:" + serial); return Task.FromResult(0); }
     public override Task RebootAsync(string serial, CancellationToken ct) { Calls.Add("reboot:" + serial); return Task.CompletedTask; }
     public override Task InstallAdbAsync(IProgress<double> progress, CancellationToken ct) { Calls.Add("install"); return Task.CompletedTask; }
+    public Func<Task> ShutUp = () => Task.CompletedTask;
+    public override Task RunShutUp10Async(IProgress<double> progress, Action<string> log, CancellationToken ct) { Calls.Add("oosu10"); return ShutUp(); }
     public override void SaveAdbPath(string file) => Calls.Add("save:" + file);
     public override void OpenFolder(string path) => Calls.Add("open");
 
@@ -80,6 +82,34 @@ public sealed class ViewModelTests
         await Until(() => vm.Devices.Count == backend.DeviceList.Count && vm.Snapshots.Count == backend.SnapshotList.Count && vm.AdbMissing == (backend.AdbPath is null), "ilk durum");
         await Task.Delay(50);
         return vm;
+    }
+
+    [Fact]
+    public async Task ShutUp10Button_DownloadsAndRuns_WithoutAnyConfirmation()
+    {
+        var backend = new FakeBackend();
+        using var vm = await Started(backend);
+
+        vm.RunShutUp10Command.Execute(null);
+        await Until(() => vm.Notice is not null, "bildirim");
+
+        Assert.Contains("oosu10", backend.Calls);
+        Assert.Equal(NoticeKind.Success, vm.Notice!.Kind);
+        Assert.Null(vm.Confirm);
+        Assert.False(vm.IsBusy);
+    }
+
+    [Fact]
+    public async Task ShutUp10Button_ShowsSignatureFailure_AsWarning()
+    {
+        var backend = new FakeBackend { ShutUp = () => throw new UserException("İndirilen dosyanın imzası doğrulanamadı") };
+        using var vm = await Started(backend);
+
+        vm.RunShutUp10Command.Execute(null);
+        await Until(() => vm.Notice is not null, "bildirim");
+
+        Assert.Contains("imzası", vm.Notice!.Text);
+        Assert.NotEqual(NoticeKind.Success, vm.Notice.Kind);
     }
 
     [Fact]

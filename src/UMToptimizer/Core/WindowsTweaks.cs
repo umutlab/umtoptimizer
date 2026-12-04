@@ -26,21 +26,31 @@ public static class WindowsTweaks
 
     public static string Script => ScriptText.Value;
 
-    public static WindowsBackupInfo? ReadBackupInfo()
+    public static WindowsBackupInfo? ReadBackupInfo() =>
+        ReadBackupInfo(AppPaths.WindowsData, WindowsIdentity.GetCurrent().User?.Value ?? "");
+
+    // Sistem ayarları backup.json'da, kişisel (HKCU) ayarlar kullanıcıya özel user-<SID>.json'da tutulur;
+    // ikisinden biri varsa geri yüklenecek bir şey vardır.
+    internal static WindowsBackupInfo? ReadBackupInfo(string dataDir, string userSid)
     {
         try
         {
-            var file = new FileInfo(AppPaths.WindowsBackup);
-            if (!file.Exists) return null;
+            var machine = new FileInfo(Path.Combine(dataDir, "backup.json"));
+            FileInfo[] candidates = string.IsNullOrEmpty(userSid) ? [machine] : [machine, new FileInfo(Path.Combine(dataDir, $"user-{userSid}.json"))];
+            var files = candidates.Where(f => f.Exists).ToArray();
+            if (files.Length == 0) return null;
             var hadBitLocker = false;
-            try
+            if (machine.Exists)
             {
-                using var doc = JsonDocument.Parse(File.ReadAllText(file.FullName));
-                hadBitLocker = doc.RootElement.ValueKind == JsonValueKind.Object
-                    && doc.RootElement.TryGetProperty("BitLockerWasOn", out var b) && b.ValueKind == JsonValueKind.True;
+                try
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(machine.FullName));
+                    hadBitLocker = doc.RootElement.ValueKind == JsonValueKind.Object
+                        && doc.RootElement.TryGetProperty("BitLockerWasOn", out var b) && b.ValueKind == JsonValueKind.True;
+                }
+                catch (JsonException) { }
             }
-            catch (JsonException) { }
-            return new(file.LastWriteTime, hadBitLocker);
+            return new(files.Max(f => f.LastWriteTime), hadBitLocker);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
     }
@@ -56,6 +66,8 @@ public static class WindowsTweaks
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new UserException("Geçici klasör oluşturulamadı.", e); }
         var script = Path.Combine(dir, "UMToptimizer-Windows.ps1");
         var logFile = Path.Combine(AppPaths.WindowsData, "logs", $"windows-{mode.ToLowerInvariant()}-{DateTime.Now:yyyyMMdd-HHmmss}.log");
+        // Başarılı geri yükleme yedeği arşivler; yeniden kurulacak uygulamaların listesi önceden okunur.
+        var removedApps = mode == "Restore" ? AppReinstall.ReadRemoved(AppPaths.WindowsBackup) : [];
         try
         {
             var text = Script;
@@ -94,14 +106,9 @@ public static class WindowsTweaks
                 }
                 catch (Exception e) when (e is Win32Exception or InvalidOperationException) { throw new UserException(unknown, e); }
             }
-            switch (exit)
-            {
-                case 0: break;
-                case 2: throw new OperationCanceledException("İşlem iptal edildi.");
-                case 3: throw new UserException("Güvenlik denetimi: betik dosyası çalıştırılmadan önce değiştirilmiş. Hiçbir değişiklik yapılmadı; tekrar dene.");
-                default: throw new UserException("Windows profili tamamlanamadı. Ayrıntılar günlük klasöründe; yapılan değişiklikleri Geri yükleme'den geri alabilirsin.");
-            }
-            if (mode != "Restore") await UserSteps.RunAsync(log, ct).ConfigureAwait(false);
+            if (ExitError(exit) is { } error) throw error;
+            if (mode == "Restore") await UserSteps.RestoreAsync(removedApps, log, ct).ConfigureAwait(false);
+            else await UserSteps.RunAsync(mode == "Aggressive", log, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -109,6 +116,15 @@ public static class WindowsTweaks
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
     }
+
+    internal static Exception? ExitError(int exit) => exit switch
+    {
+        0 => null,
+        2 => new OperationCanceledException("İşlem iptal edildi."),
+        3 => new UserException("Güvenlik denetimi: betik dosyası çalıştırılmadan önce değiştirilmiş. Hiçbir değişiklik yapılmadı; tekrar dene."),
+        4 => new UserException("Bazı ayarlar geri yüklenemedi. Yedek silinmedi; ayrıntılar günlük klasöründe. Geri yükleme'yi tekrar deneyebilirsin."),
+        _ => new UserException("Windows profili tamamlanamadı. Ayrıntılar günlük klasöründe; yapılan değişiklikleri Geri yükleme'den geri alabilirsin."),
+    };
 
     public static string ElevatedCommand(string scriptPath, string text, string mode, string logFile, WindowsOptions o)
     {
@@ -166,7 +182,30 @@ public static class WindowsTweaks
 
 public static class UserSteps
 {
-    public static async Task RunAsync(Action<string>? log, CancellationToken ct)
+    private static string StoreDb => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        @"Packages\Microsoft.WindowsStore_8wekyb3d8bbwe\LocalState\store.db");
+    private static string Icacls => Path.Combine(Environment.SystemDirectory, "icacls.exe");
+
+    // Agresif ile eklenen "Herkes: reddet" kuralı kaldırılır ve kaldırılan uygulamalar yeniden kurulur.
+    public static async Task RestoreAsync(IReadOnlyList<string> removedApps, Action<string>? log, CancellationToken ct)
+    {
+        try
+        {
+            if (File.Exists(StoreDb) && File.Exists(Icacls))
+            {
+                var r = await Proc.RunAsync(Icacls, [StoreDb, "/remove:d", "*S-1-1-0"], ct: ct).ConfigureAwait(false);
+                if (r.ExitCode == 0) log?.Invoke("✓ Mağaza arama veritabanı engeli kaldırıldı");
+            }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception e) { CrashLog.Write("UserSteps.StoreDbRestore", e); }
+
+        var failed = await AppReinstall.RunAsync(removedApps, log, ct).ConfigureAwait(false);
+        if (failed.Count > 0)
+            throw new UserException($"Ayarlar geri yüklendi, ancak şu uygulamalar yeniden kurulamadı: {string.Join(", ", failed)}. Microsoft Store'dan elle kurabilirsin.");
+    }
+
+    public static async Task RunAsync(bool aggressive, Action<string>? log, CancellationToken ct)
     {
         try
         {
@@ -176,14 +215,13 @@ public static class UserSteps
         catch (OperationCanceledException) { throw; }
         catch (Exception e) { CrashLog.Write("UserSteps.CleanTemp", e); }
 
+        // WinUtil "Disable Microsoft Store search results" yalnızca Advanced ön ayarında → yalnızca Agresif.
+        if (!aggressive) return;
         try
         {
-            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            var storeDb = Path.Combine(local, @"Packages\Microsoft.WindowsStore_8wekyb3d8bbwe\LocalState\store.db");
-            var icacls = Path.Combine(Environment.SystemDirectory, "icacls.exe");
-            if (File.Exists(storeDb) && File.Exists(icacls))
+            if (File.Exists(StoreDb) && File.Exists(Icacls))
             {
-                var r = await Proc.RunAsync(icacls, [storeDb, "/deny", "*S-1-1-0:F"], ct: ct).ConfigureAwait(false);
+                var r = await Proc.RunAsync(Icacls, [StoreDb, "/deny", "*S-1-1-0:F"], ct: ct).ConfigureAwait(false);
                 if (r.ExitCode == 0) log?.Invoke("✓ Mağaza önerilen arama veritabanı engellendi");
             }
         }

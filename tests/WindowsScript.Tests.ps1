@@ -22,15 +22,23 @@ try {
         , @('A', "$K\NewKey", 'Val', 1)
     )
     $Services = @{ S = [ordered]@{}; A = [ordered]@{} }
+    # Gerçek klasör görünümü veritabanına dokunmamak için test anahtarları kullanılır.
+    $BagKeys = "$K\Bags", "$K\BagMRU"
+    New-Item "$K\Bags\1\Shell" -Force | Out-Null
+    New-ItemProperty "$K\Bags\1\Shell" -Name Mode -Value 4 -PropertyType DWord | Out-Null
+    $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
     Write-Host '1) Yedek'
     Save-Backup
-    $b = Get-Content $Backup -Raw | ConvertFrom-Json
-    Check 'backup.json oluştu' (Test-Path $Backup)
+    $m = Get-Content $Backup -Raw | ConvertFrom-Json
+    $b = Get-Content $UserBackup -Raw | ConvertFrom-Json
+    Check 'backup.json oluştu (sürüm 2)' ((Test-Path $Backup) -and $m.Version -eq 2)
+    Check 'kişisel (HKCU) değerler kullanıcıya özel dosyada' ((Test-Path $UserBackup) -and $b.Sid -eq $TargetSid -and @($m.Registry).Count -eq 0)
+    Check 'klasör görünümü .reg olarak yedeklendi' (@($b.Bags).Count -eq 1 -and (Test-Path (Join-Path $tmp $b.Bags[0].File)))
     Check 'mevcut değer yedeklendi (7)' (($b.Registry | Where-Object Name -EQ Existing).Value -eq 7)
     Check 'olmayan değer Exists=false' (-not ($b.Registry | Where-Object Name -EQ Missing).Exists)
     Check 'olmayan anahtar KeyExisted=false' (-not ($b.Registry | Where-Object Name -EQ Val).KeyExisted)
-    Check 'IPv6 bağlamaları yedeğe yazıldı' ($null -ne $b.PSObject.Properties['IPv6'])
+    Check 'IPv6 bağlamaları yedeğe yazıldı' ($null -ne $m.PSObject.Properties['IPv6'])
 
     Write-Host '2) Uygula (tablodaki değerler)'
     foreach ($r in $Registry) { Set-Reg $r[1] $r[2] $r[3] }
@@ -40,24 +48,31 @@ try {
 
     Write-Host '3) İkinci uygulama yedeği EZMEZ'
     Save-Backup
-    Check 'yedekte hâlâ orijinal 7 var' (((Get-Content $Backup -Raw | ConvertFrom-Json).Registry | Where-Object Name -EQ Existing).Value -eq 7)
+    Check 'yedekte hâlâ orijinal 7 var' (((Get-Content $UserBackup -Raw | ConvertFrom-Json).Registry | Where-Object Name -EQ Existing).Value -eq 7)
+    foreach ($bagKey in $BagKeys) { Remove-Item $bagKey -Recurse -Force -ErrorAction SilentlyContinue }
 
     Write-Host '4) Güvenlik: kurcalanmış yedek (saldırgan girdisi eklenir)'
-    $evil = Get-Content $Backup -Raw | ConvertFrom-Json
+    $evil = Get-Content $UserBackup -Raw | ConvertFrom-Json
     $evil.Registry += [pscustomobject]@{ Path = "$K\Evil"; Name = 'ImagePath'; KeyExisted = $true; Exists = $true; Kind = 'String'; Value = 'C:\kotu.exe' }
-    $evil.Services += [pscustomobject]@{ Name = 'Spooler'; StartMode = 'Disabled'; Delayed = $false }
-    $evil | ConvertTo-Json -Depth 6 | Set-Content $Backup -Encoding UTF8
+    $evil | ConvertTo-Json -Depth 6 | Set-Content $UserBackup -Encoding UTF8
+    $evilM = Get-Content $Backup -Raw | ConvertFrom-Json
+    $evilM.Services += [pscustomobject]@{ Name = 'Spooler'; StartMode = 'Disabled'; Delayed = $false }
+    $evilM | ConvertTo-Json -Depth 6 | Set-Content $Backup -Encoding UTF8
 
     Write-Host '5) Geri yükle'
     $ErrorActionPreference = 'Continue'
-    Restore-All 6>$null
+    $script:Failures = 0
+    $ok = Restore-All 6>$null
+    Check 'geri yükleme başarılı döndü' ($ok -eq $true)
+    Check 'klasör görünümü .reg içe aktarıldı' ((Get-ItemProperty "$K\Bags\1\Shell" -ErrorAction SilentlyContinue).Mode -eq 4)
     $p = Get-ItemProperty $K
     Check 'Existing eski değerine döndü (7)' ($p.Existing -eq 7)
     Check 'Binary eski değerine döndü (1,2,3)' ((@($p.Bin) -join ',') -eq '1,2,3')
     Check 'önceden olmayan değer silindi' ($null -eq $p.PSObject.Properties['Missing'])
     Check 'bizim oluşturduğumuz boş anahtar silindi' (-not (Test-Path "$K\NewKey"))
     Check 'tablo dışı (saldırgan) anahtar YAZILMADI' (-not (Test-Path "$K\Evil"))
-    Check 'yedek arşivlendi' ((-not (Test-Path $Backup)) -and [bool](Get-ChildItem $tmp -Filter 'backup-restored-*.json'))
+    Check 'yedekler arşivlendi' ((-not (Test-Path $Backup)) -and (-not (Test-Path $UserBackup)) -and [bool](Get-ChildItem $tmp -Filter 'backup-restored-*.json'))
+    Check '.reg yedeği temizlendi' (-not (Get-ChildItem $tmp -Filter 'bags-*.reg'))
     Check 'günlükte atlama kaydı var' ((Get-Content $LogPath -Raw) -match 'izin verilmeyen girdi atlandı')
 
     Write-Host '6) Hosts filtresi'
@@ -79,6 +94,7 @@ try {
     Check 'HKCU → HKEY_USERS\<sid>' ((Resolve-Key 'HKCU:\Control Panel\Desktop') -eq 'Registry::HKEY_USERS\S-1-5-21-1-2-3-1001\Control Panel\Desktop')
     Check 'Classes → <sid>_Classes' ((Resolve-Key 'HKCU:\Software\Classes\CLSID\{x}') -eq 'Registry::HKEY_USERS\S-1-5-21-1-2-3-1001_Classes\CLSID\{x}')
     Check 'HKLM değişmez' ((Resolve-Key 'HKLM:\SOFTWARE\X') -eq 'HKLM:\SOFTWARE\X')
+    $Hkcu = 'HKCU:'; $HkcuClasses = 'HKCU:\Software\Classes'
 
     Write-Host '9) Güvenlik: Remove-Links bağlantıları takip etmez, yalnızca bağlantıyı kaldırır'
     $victim = Join-Path $tmp 'kurban'; $tree = Join-Path $tmp 'veri-benzeri'
@@ -95,17 +111,13 @@ try {
     Check 'normal dosyaya dokunulmadı' (Test-Path "$tree\alt\backup.json")
     Check 'betikte özyinelemeli silme fonksiyonu kalmadı' (-not (Get-Command Clear-Tree -ErrorAction SilentlyContinue))
 
-    Write-Host '10) Güvenlik: DACL tamamen değiştirilir (önceden eklenmiş açık kural kalmaz)'
+    Write-Host '10) Güvenlik: yabancıya yazma izni veren ACL güvenilir sayılmaz'
     $acl = Join-Path $tmp 'dacl'
     New-Item -ItemType Directory -Force -Path $acl | Out-Null
-    Check 'başlangıçta güvenilir (yalnızca bize ve sisteme ait kurallar)' (Test-TrustedAcl $acl)
+    if ($IsAdmin) { Check 'başlangıçta güvenilir (yalnızca bize ve sisteme ait kurallar)' (Test-TrustedAcl $acl) }
+    else { Write-Host '  - başlangıç ACL denetimi atlandı (yönetici değil)' }
     icacls.exe $acl /grant '*S-1-1-0:(OI)(CI)M' /Q | Out-Null
     Check 'yabancı yazma kuralı güvenilmez sayılır' (-not (Test-TrustedAcl $acl))
-    Set-ProtectedAcl $acl
-    Check 'Set-ProtectedAcl sonrası güvenilir' (Test-TrustedAcl $acl)
-    $sddl = (Get-Acl -LiteralPath $acl).Sddl
-    Check 'Everyone kuralı kaldırıldı' ($sddl -notmatch ';;;WD\)')
-    Check 'kalıtım kapatıldı (korumalı DACL)' ($sddl -match 'D:PAI')
     Check 'olmayan yol güvenilir sayılmaz' (-not (Test-TrustedAcl "$tmp\yok-boyle-bir-sey"))
 
     Write-Host '11) Yedek atomik yazılır; yazılamazsa mevcut yedek bozulmaz'
@@ -118,11 +130,12 @@ try {
     Write-Host '12) Bozuk mevcut yedek "orijinal" sayılmaz'
     Set-Content -LiteralPath $Backup -Value '{ yarım kalmış' -Encoding UTF8
     Save-Backup
-    Check 'bozuk yedek ayrı dosyaya taşındı' ([bool](Get-ChildItem $tmp -Filter 'backup-corrupt-*.json'))
-    Check 'yeni yedek okunabiliyor' (@((Get-Content $Backup -Raw | ConvertFrom-Json).Registry).Count -eq 4)
+    Check 'bozuk yedek ayrı dosyaya taşındı' ([bool](Get-ChildItem $tmp -Filter 'backup.json.corrupt-*'))
+    Check 'yeni yedek okunabiliyor' ($null -ne (Read-Backup $Backup))
 
     Write-Host '13) Sahiplik denetimi'
-    Check 'kendi dosyamız güvenilir sayılır' (Test-TrustedOwner $Backup)
+    if ($IsAdmin) { Check 'yönetici olarak yazdığımız dosya güvenilir sayılır' (Test-TrustedOwner $Backup) }
+    Check 'çağıran kullanıcının kendi SID''i güvenilir sayılmaz' ((Get-TrustedSids) -notcontains [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
     Check 'olmayan yol güvenilir sayılmaz' (-not (Test-TrustedOwner "$tmp\yok-boyle-bir-sey"))
 
     Write-Host '14) Dış programlar süre sınırıyla çalışır (takılan adım profili kilitlemez)'
@@ -136,6 +149,92 @@ try {
     Check 'takılan program süre dolunca durdurulur ve hata bildirilir' ($threw -and $sw.Elapsed.TotalSeconds -lt 30)
     Step 'takılan adım' { Invoke-Timed $ps '-NoProfile -Command Start-Sleep 120' 2 } 6>$null
     Check 'takılan adım günlüğe ✗ olarak yazılır, betik devam eder' ((Get-Content $LogPath -Raw) -match '✗ takılan adım')
+
+    Write-Host '15) WinUtil <RemoveEntry>: $null değer uygulamada silinir, geri yüklemede geri gelir'
+    New-ItemProperty $K -Name Period -Value 5 -PropertyType DWord -Force | Out-Null
+    $before = Read-Reg $K 'Period'
+    Set-Reg $K 'Period' $null
+    Check 'değer silindi' ($null -eq (Get-ItemProperty $K).PSObject.Properties['Period'])
+    $script:Failures = 0
+    Restore-Registry @([pscustomobject]$before) @{ "$K|Period" = $true } | Out-Null
+    Check 'geri yüklemede eski değer (5) döndü' ((Get-ItemProperty $K).Period -eq 5)
+
+    Write-Host '16) Windows\Temp temizliği bağlantıları izlemez, yeni dosyalara dokunmaz'
+    $wt = Join-Path $tmp 'wintemp'; $kurban2 = Join-Path $tmp 'kurban2'
+    New-Item -ItemType Directory -Force -Path $wt, $kurban2 | Out-Null
+    Set-Content "$wt\eski.tmp" 'x'; Set-Content "$wt\yeni.tmp" 'x'; Set-Content "$kurban2\sistem.dll" 'x'
+    foreach ($f in "$wt\eski.tmp", "$kurban2\sistem.dll") { (Get-Item $f).LastWriteTime = (Get-Date).AddDays(-5) }
+    cmd.exe /c mklink /J "$wt\tuzak" "$kurban2" | Out-Null
+    $n = Remove-OldTempFiles $wt (Get-Date).AddDays(-1)
+    Check 'eski dosya silindi' (-not (Test-Path "$wt\eski.tmp"))
+    Check 'yeni dosya korundu' (Test-Path "$wt\yeni.tmp")
+    Check 'junction hedefindeki dosya DURUYOR' (Test-Path "$kurban2\sistem.dll")
+    New-Item -ItemType Directory -Force -Path "$wt\dolu" | Out-Null; Set-Content "$wt\dolu\eski-ic.tmp" 'x'
+    (Get-Item "$wt\dolu\eski-ic.tmp").LastWriteTime = (Get-Date).AddDays(-5); (Get-Item "$wt\dolu").LastWriteTime = (Get-Date).AddDays(-5)
+    $null = Remove-OldTempFiles $wt (Get-Date).AddDays(-1)
+    Check 'alt klasörlere girilmez (içerideki eski dosya duruyor)' (Test-Path "$wt\dolu\eski-ic.tmp")
+    Remove-Link "$wt\tuzak"
+
+    Write-Host '17) Geri yükleme bir adımda bile başarısızsa yedek korunur (tekrar denenebilir)'
+    Write-Backup ([ordered]@{ Version = 2; Sid = $TargetSid; Registry = @(); Bags = @(@{ Key = $BagKeys[0]; File = 'bags-yok-0.reg' }) }) $UserBackup
+    Remove-Item $Backup -Force -ErrorAction SilentlyContinue
+    $script:Failures = 0
+    $ok = Restore-All 6>$null
+    Check 'başarısız döndü' ($ok -eq $false)
+    Check 'kişisel yedek yerinde duruyor' (Test-Path $UserBackup)
+
+    Write-Host '18) Kurcalanmış .reg başka anahtara yazamaz'
+    $evilReg = Join-Path $tmp 'bags-kotu-0.reg'
+    Set-Content $evilReg -Encoding Unicode -Value "Windows Registry Editor Version 5.00`r`n`r`n[HKEY_CURRENT_USER\Software\UMToptimizerTest\Bags]`r`n`r`n[HKEY_CURRENT_USER\Software\UMToptimizerTest\Evil2]`r`n""x""=dword:00000001"
+    $script:Failures = 0
+    Restore-Bags @([pscustomobject]@{ Key = $BagKeys[0]; File = 'bags-kotu-0.reg' }) 6>$null
+    Check 'yabancı anahtar içeren .reg içe aktarılmadı' ((-not (Test-Path "$K\Evil2")) -and $script:Failures -eq 1)
+    # Özeti doğru olsa bile ANSI (REGEDIT4) dosyası ya da boşlukla gizlenmiş başlık reddedilir.
+    $ansi = Join-Path $tmp 'bags-ansi-0.reg'
+    Set-Content $ansi -Encoding Ascii -Value "REGEDIT4`r`n`r`n[HKEY_CURRENT_USER\Software\UMToptimizerTest\Evil3]`r`n""x""=dword:00000001"
+    $hidden = Join-Path $tmp 'bags-gizli-0.reg'
+    Set-Content $hidden -Encoding Unicode -Value "Windows Registry Editor Version 5.00`r`n`r`n[HKEY_CURRENT_USER\Software\UMToptimizerTest\Bags]`r`n  [HKEY_CURRENT_USER\Software\UMToptimizerTest\Evil4]`r`n""x""=dword:00000001"
+    $script:Failures = 0
+    Restore-Bags @(
+        [pscustomobject]@{ Key = $BagKeys[0]; File = 'bags-ansi-0.reg'; Hash = Get-Sha256 $ansi },
+        [pscustomobject]@{ Key = $BagKeys[0]; File = 'bags-gizli-0.reg'; Hash = Get-Sha256 $hidden }) 6>$null
+    Check 'ANSI/REGEDIT4 ve gizli başlıklı .reg reddedildi' ((-not (Test-Path "$K\Evil3")) -and (-not (Test-Path "$K\Evil4")) -and $script:Failures -eq 2)
+
+    Write-Host '19) Profil tablosu WinUtil Standard ön ayarını içerir'
+    . $script -DataRoot $tmp
+    $names = @($Registry | Where-Object { $_[0] -eq 'S' } | ForEach-Object { $_[2] })
+    foreach ($n in 'EnableActivityFeed', 'DisableWindowsConsumerFeatures', 'DisableWpbtExecution', 'SensorPermissionState', 'AllowTelemetry',
+        'HarvestContacts', 'PeriodInNanoSeconds', 'POWERSHELL_TELEMETRY_OPTOUT', 'DODownloadMode', 'TaskbarEndTask', 'SystemRestorePointCreationFrequency', 'FolderType') {
+        Check "Standart: $n" ($names -contains $n)
+    }
+    foreach ($n in 'HibernateEnabled', 'EnabledState', 'PreventDeviceMetadataFromNetwork') { Check "Standart'ta değil (Agresif): $n" ($names -notcontains $n) }
+    foreach ($svc in 'CscService', 'DiagTrack', 'MapsBroker', 'StorSvc', 'SharedAccess', 'WerSvc', 'lfsvc') { Check "Standart hizmet: $svc" ($Services.S.Contains($svc)) }
+    Check 'hosts listesi sabit commit''e bağlı' ($HostsListUrl -match '/[0-9a-f]{40}/hosts$')
+
+    Write-Host '20) Veri klasörü: korumalı ara klasörde denetlenir (sahip denetimi test için taklit edilir)'
+    $root20 = Join-Path $tmp 'pd'; New-Item -ItemType Directory -Force -Path $root20 | Out-Null
+    $Data = Join-Path $root20 'UMToptimizer'; $Logs = Join-Path $Data 'logs'; $Backup = Join-Path $Data 'backup.json'; $UserBackup = Join-Path $Data 'user-x.json'
+    $script:untrusted = @()
+    # Yönetici olmadan çalışabilsin diye bu testte geçerli kullanıcı da güvenilir sayılır ve klasör ACL'sine eklenir.
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $DataSddl = "D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;$me)"
+    function Get-TrustedSids { 'S-1-5-32-544', 'S-1-5-18', $me }
+    function Test-TrustedOwner([string]$Path) { $script:untrusted -notcontains (Split-Path -Leaf $Path) -and (Test-Path -LiteralPath $Path) }
+    Protect-DataDir
+    Check 'yeni klasör korumalı oluşturuldu' ((Test-Path $Logs) -and (Test-TrustedAcl $Data) -and -not (Test-Reparse $Data))
+    Set-Content $Backup '{"Registry":[]}'
+    Protect-DataDir
+    Check 'güvenilir klasör ve yedek yerinde kaldı' ((Test-Path $Backup) -and -not (Get-ChildItem $root20 -Filter '*.check-*'))
+    Remove-Item $Data -Recurse -Force
+    $victim20 = Join-Path $tmp 'kurban20'; New-Item -ItemType Directory -Force -Path $victim20 | Out-Null; Set-Content "$victim20\x.txt" 'x'
+    cmd.exe /c mklink /J "$Data" "$victim20" | Out-Null
+    Protect-DataDir
+    Check 'bağlantı kaldırıldı, hedefine dokunulmadı' ((Test-Path "$victim20\x.txt") -and -not (Test-Reparse $Data) -and (Test-TrustedAcl $Data))
+    Check 'bağlantı hedefinin ACL''si değişmedi' ((Get-Acl $victim20).Sddl -notmatch 'D:PAI')
+    Set-Content $Backup '{"Registry":[]}'
+    $script:untrusted = @('d')
+    Protect-DataDir
+    Check 'güvenilmeyen klasör kenara alındı, yenisi boş' ((-not (Test-Path $Backup)) -and [bool](Get-ChildItem $root20 -Filter 'UMToptimizer.untrusted-*'))
 }
 finally {
     Remove-Item $K -Recurse -Force -ErrorAction SilentlyContinue

@@ -16,7 +16,7 @@
 </div>
 
 > [!WARNING]
-> Bu araç sistem ayarlarını değiştirir. Her uygulamadan önce otomatik yedek alır ve tek tıkla geri yükleme sunar; yine de **Agresif** Windows profili bazı uygulamaları kalıcı olarak kaldırır. Uygulamadan önce profil açıklamalarını okuyun.
+> Bu araç sistem ayarlarını değiştirir. Her uygulamadan önce otomatik yedek alır ve tek tıkla geri yükleme sunar; yine de **Agresif** Windows profili bazı uygulamaları kaldırır (geri yükleme bunları winget/Microsoft Store ile yeniden kurar). Uygulamadan önce profil açıklamalarını okuyun.
 
 <p align="center">
   <img src="docs/screenshots/01-genel-bakis.png" alt="Genel bakış sayfası: Windows, Android ve Yedekler kartları" width="860">
@@ -85,8 +85,12 @@
 
 | Profil | İçerik | Dikkat |
 |---|---|---|
-| **Standart** (önerilen) | Telemetri, etkinlik geçmişi, konum ve tüketici özelliklerini kapatır; bazı arka plan hizmetlerini (DiagTrack, WerSvc vb.) sınırlar; geçici dosyaları temizler; hazırda bekletmeyi kapatır. | Geçici dosyalar ve Windows bileşen önbelleği geri getirilemez. BitLocker yalnızca ayrıca izin verirseniz kapatılır. |
-| **Agresif** | Standart + animasyon/bildirim azaltma, IPv6/Teredo, Edge/Brave politikaları, Copilot/Recall kapatma, Edge/OneDrive ve isteğe bağlı uygulamaları kaldırma, Adobe hosts engelleme listesi. | Kaldırılan uygulamalar geri yüklemeyle geri gelmez. |
+| **Standart** (önerilen) | Chris Titus **WinUtil "Standard"** ön ayarının tamamı: etkinlik geçmişi, tüketici özellikleri, otomatik klasör türü algılama, WPBT, konum, telemetri, Teslim İyileştirme, Disk Temizleme, geçici dosyalar, görev çubuğunda "Görevi sonlandır", geri yükleme noktası sıklığı. Hizmetler (DiagTrack, WerSvc, lfsvc, MapsBroker…) WinUtil değerlerine alınır. | Geçici dosyalar ve Windows bileşen önbelleği geri getirilemez. BitLocker yalnızca ayrıca izin verirseniz kapatılır. |
+| **Agresif** | Standart + **WinUtil "Advanced"** ön ayarı (Mağaza araması, klasik sağ tık menüsü, Pencere öğeleri, OneDrive, Windows AI/Recall) + hazırda bekletme, IPv6/Teredo, ayrılmış depolama, Edge/Brave politikaları, isteğe bağlı uygulamalar, Adobe hosts engelleme listesi. | Kaldırılan uygulamalar geri yüklemede winget/Microsoft Store ile yeniden kurulur (internet gerekir). |
+
+**O&O ShutUp10++:** Windows sayfasındaki **"O&O ShutUp10++ indir ve çalıştır"** düğmesi aracı `https://dl5.oo-software.com/files/ooshutup10/OOSU10.exe` adresinden arka planda indirir, Authenticode imzasının **O&O Software GmbH**'ye ait olduğunu doğrular ve açar. İmza doğrulanamazsa dosya çalıştırılmaz.
+
+**Geri alma (tersine mühendislik):** Uygulamadan önce her kayıt defteri değerinin ilk hâli (yoksa "yoktu" bilgisi), hizmet başlangıç türleri, klasör görünümü veritabanı (`Bags`/`BagMRU`, `.reg` olarak), IPv6 bağlamaları, ayrılmış depolama, Recall ve Defender durumu kaydedilir. Kişisel (HKCU) ayarlar kullanıcıya özel `user-<SID>.json` dosyasında tutulur. Geri yükleme bir adımda bile başarısız olursa yedek silinmez; tekrar denenebilir.
 
 Uzun süren adımlar süre sınırıyla çalışır: Recall kapatma en çok 5, OneDrive/Edge kaldırma 3/5, DISM bileşen temizliği 30 dakika. Süresi dolan adım günlüğe ✗ olarak yazılır ve profil sıradaki adımla devam eder.
 
@@ -170,8 +174,8 @@ UMToptimizer yönetici yetkisiyle sistem ayarlarına dokunduğu için güvenlik,
 **Kalan riskler**
 
 - Sürüm dosyaları kod imzalı değildir. `platform-tools` paketi için Google sabit bir özet yayımlamaz (güven HTTPS'e dayanır).
-- Adobe engelleme listesi üçüncü taraf bir deponun güncel dalından alınır; hosts dosyası sistem ANSI kod sayfasıyla yeniden yazılır.
-- Geri yükleme bazı adımlar başarısız olsa da Windows yedeğini arşivler. Mevcut bir yedek varken yeni sürümde tabloya eklenen ayarlar yedeğe eklenmez.
+- Adobe engelleme listesi üçüncü taraf bir depodan, sabit bir commit'ten alınır; hosts dosyası sistem ANSI kod sayfasıyla yeniden yazılır.
+- Mevcut bir yedek varken yeni sürümde tabloya eklenen ayarlar yedeğe eklenmez.
 - Başka bir yönetici hesabıyla yükseltmede betik kullanıcının kayıt defteri kovanına (`HKEY_USERS\<SID>`) yönetici olarak yazar.
 - Aynı kullanıcının yükseltilmemiş ve yükseltilmiş süreçleri arasındaki sınır (UAC) güvenlik sınırı sayılmaz.
 
@@ -248,14 +252,10 @@ Sürüm 4'te ayrıca yönetici betiğinin kullanıcı klasörlerinde dosya silme
 |---|---|
 | Yüksek | İşlem sürerken pencerenin kapatılmasını engelle (Android/Debloat oturumu yarıda kalmasın). |
 | Yüksek | Debloat iptal edildikten sonraki yeniden taramaya süre sınırı ekle; kablo çekilmişse arayüz "meşgul" kalmasın. |
-| Orta | İndirilen `platform-tools` dosyalarının Google imzasını doğrula. |
 | Orta | Derleme hattında Inno Setup sürümünü sabitle; sürüm dosyalarını imzala. |
-| Orta | `%ProgramData%` klasörünün sahipliğini ve izinlerini tek adımda al; bağlantıları takip etme. |
 | Orta | Cihaz listesi güncellemelerini sıraya koy; eski liste yenisinin üzerine yazmasın. |
 | Orta | Windows adımlarında dış programların çıkış kodunu denetle (`powercfg`, `netsh`, DISM). |
-| Orta | Standart profilin kaldırdığı Widgets paketlerini ve Shell önbelleği temizliğini risk metnine ekle. |
-| Orta | `settings put … --user 0` biçimli komutların yedeklenmesini düzelt; Recall'ı geri yüklemeye ekle. |
-| Düşük | Android listelerindeki yazım hatalı ve çelişen komutları temizle; hosts listesini belirli bir sürüme sabitle; `errors.log` için boyut sınırı ekle. |
+| Düşük | Android listelerindeki yazım hatalı ve çelişen komutları temizle; `errors.log` için boyut sınırı ekle. |
 
 ## Geliştirme
 
@@ -302,6 +302,9 @@ src/UMToptimizer/
     Android.cs                Tek oturumda uygulama, ilk-değer yedeği, geri yükleme
     Debloat.cs                Paket taraması, kaldırma/geri getirme, cihaz başına geçmiş
     WindowsTweaks.cs          Özet doğrulamalı yükseltilmiş çalıştırma, günlüğü canlı izleme
+    AppReinstall.cs           Geri yüklemede kaldırılan uygulamaları winget ile yeniden kurma
+    ShutUp10.cs               O&O ShutUp10++ indirme, imza doğrulama, başlatma
+    Authenticode.cs           WinVerifyTrust + yayıncı adı denetimi (OOSU10, adb.exe)
     Cli.cs                    Komut satırı
   Resources/
     Windows/UMToptimizer-Windows.ps1   Tablo tabanlı Windows profilleri
