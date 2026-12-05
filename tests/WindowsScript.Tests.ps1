@@ -113,7 +113,9 @@ try {
 
     Write-Host '10) Güvenlik: yabancıya yazma izni veren ACL güvenilir sayılmaz'
     $acl = Join-Path $tmp 'dacl'
-    New-Item -ItemType Directory -Force -Path $acl | Out-Null
+    # Yönetici olarak betiğin kendi korumalı klasör oluşturma yolu kullanılır; düz New-Item klasörü TEMP'in izinlerini
+    # (çalıştıran kullanıcıya tam denetim) devralır ve haklı olarak güvenilmez sayılır.
+    if ($IsAdmin) { New-ProtectedDir $acl } else { New-Item -ItemType Directory -Force -Path $acl | Out-Null }
     if ($IsAdmin) { Check 'başlangıçta güvenilir (yalnızca bize ve sisteme ait kurallar)' (Test-TrustedAcl $acl) }
     else { Write-Host '  - başlangıç ACL denetimi atlandı (yönetici değil)' }
     icacls.exe $acl /grant '*S-1-1-0:(OI)(CI)M' /Q | Out-Null
@@ -135,7 +137,8 @@ try {
     Remove-Item $Backup -Force
 
     Write-Host '13) Sahiplik denetimi'
-    if ($IsAdmin) { Check 'yönetici olarak yazdığımız dosya güvenilir sayılır' (Test-TrustedOwner $Backup) }
+    # Test 12 bozuk yedeği siler; sahiplik denetimi için yönetici olarak yeni bir yedek yazılır.
+    if ($IsAdmin) { Write-Backup ([ordered]@{ Version = 2; Registry = @() }); Check 'yönetici olarak yazdığımız dosya güvenilir sayılır' (Test-TrustedOwner $Backup) }
     Check 'çağıran kullanıcının kendi SID''i güvenilir sayılmaz' ((Get-TrustedSids) -notcontains [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
     Check 'olmayan yol güvenilir sayılmaz' (-not (Test-TrustedOwner "$tmp\yok-boyle-bir-sey"))
 
