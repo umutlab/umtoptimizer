@@ -1,0 +1,11 @@
+version: 2
+updates:
+  # Eylemler tam commit SHA'sına sabit; Dependabot SHA'ları güncel tutar.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly

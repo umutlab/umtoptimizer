@@ -825,6 +825,13 @@ try {
     # Belgeler\WindowsPowerShell\Modules klasörüne bırakılmış bir modül yönetici oturumuna giremez.
     $env:PSModulePath = Join-Path $Sys32 'WindowsPowerShell\v1.0\Modules'
     Protect-DataDir
+    # Yükseltilmiş araçlar (DISM, cleanmgr) kullanıcının %TEMP% klasörünü kullanmasın: oraya aynı kullanıcıdaki bir program
+    # yazabilir. Geçici dosyalar yalnızca yöneticilerin yazabildiği korumalı klasöre yönlendirilir; olmazsa varsayılan kalır.
+    try {
+        $safeTemp = Join-Path $Data 'temp'
+        New-ProtectedDir $safeTemp
+        $env:TEMP = $safeTemp; $env:TMP = $safeTemp
+    } catch { Log "Uyarı: korumalı geçici klasör hazırlanamadı ($($_.Exception.Message)); varsayılan kullanılıyor." }
 
     if (-not $Mode) {
         $Mode = switch (Read-Host "1) Standart  2) Agresif  3) Geri yükle`nSeçim") { '1' { 'Standard' } '2' { 'Aggressive' } '3' { 'Restore' } default { exit 2 } }

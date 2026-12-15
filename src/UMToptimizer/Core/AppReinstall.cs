@@ -47,7 +47,7 @@ public static class AppReinstall
         try
         {
             if (!File.Exists(backupPath)) return [];
-            using var doc = JsonDocument.Parse(File.ReadAllText(backupPath));
+            using var doc = JsonDocument.Parse(Json.ReadSmallText(backupPath) ?? "null");
             if (doc.RootElement.ValueKind != JsonValueKind.Object
                 || !doc.RootElement.TryGetProperty("RemovedApps", out var apps) || apps.ValueKind != JsonValueKind.Array) return [];
             return [.. apps.EnumerateArray().Where(a => a.ValueKind == JsonValueKind.String).Select(a => a.GetString()!)];

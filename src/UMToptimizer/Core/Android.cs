@@ -89,10 +89,16 @@ public static partial class Android
         };
     }
 
+    private static bool IsDeviceName(string name) =>
+        name.ToUpperInvariant() is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$"
+        || (name.Length == 4 && (name.StartsWith("COM", StringComparison.OrdinalIgnoreCase) || name.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) && name[3] is >= '0' and <= '9');
+
     internal static string SnapshotFile(string serial)
     {
         var safe = string.Concat(serial.Select(ch => char.IsAsciiLetterOrDigit(ch) ? ch : '_'));
-        if (safe != serial) safe += "-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(serial)), 0, 4).ToLowerInvariant();
+        // Windows aygıt adları (NUL, CON, COM1…) dosya adı olamaz; kötü niyetli bir cihaz böyle bir seri bildirirse yedek
+        // yazılamaz. Böyle adlara da ayırt edici bir ek konur.
+        if (safe != serial || IsDeviceName(safe)) safe += "-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(serial)), 0, 4).ToLowerInvariant();
         return Path.Combine(AppPaths.Snapshots, safe + ".json");
     }
 
@@ -159,18 +165,26 @@ public static partial class Android
         var failed = new List<string>();
         var finished = false;
         var gate = new object();
-        var r = await Adb.ShellAsync(serial, script.ToString(), line =>
+        ProcResult r;
+        try
         {
-            if (!line.StartsWith(mark, StringComparison.Ordinal)) { if (line.Length > 0) log?.Invoke("  " + line); return; }
-            var tag = line.AsSpan(mark.Length + 1);
-            if (tag is "END") finished = true;
-            else if (tag.StartsWith("F") && int.TryParse(tag[1..], out var f) && (uint)f < (uint)cmds.Count)
+            r = await Adb.ShellAsync(serial, script.ToString(), line =>
             {
-                lock (gate) failed.Add(cmds[f]);
-                log?.Invoke("✗ " + cmds[f]);
-            }
-            else if (int.TryParse(tag, out var i)) progress?.Invoke(i + 1, cmds.Count);
-        }, ct);
+                if (!line.StartsWith(mark, StringComparison.Ordinal)) { if (line.Length > 0) log?.Invoke("  " + line); return; }
+                var tag = line.AsSpan(mark.Length + 1);
+                if (tag is "END") finished = true;
+                else if (tag.StartsWith("F") && int.TryParse(tag[1..], out var f) && (uint)f < (uint)cmds.Count)
+                {
+                    lock (gate) failed.Add(cmds[f]);
+                    log?.Invoke("✗ " + cmds[f]);
+                }
+                else if (int.TryParse(tag, out var i)) progress?.Invoke(i + 1, cmds.Count);
+            }, ct, IdleLimit(cmds));
+        }
+        catch (IdleTimeoutException e)
+        {
+            throw new UserException("Telefon yanıt vermeyi kesti; profil yarıda kaldı. O ana kadar değişen ayarların yedeği duruyor; Geri yükleme'den dönebilirsin.", e);
+        }
 
         var logPath = "";
         try
@@ -306,8 +320,26 @@ public static partial class Android
             .ToList();
     }
 
+    // Profillerin bugün değiştirdiği hedefler + eski sürümlerin değiştirip sonradan profillerden çıkarılan hedefler
+    // (legacy_targets.txt): eski bir yedek, artık profilde olmayan bir ayarı da ilk değerine döndürebilmeli.
     private static readonly Lazy<HashSet<string>> KnownTargets = new(() =>
-        Profiles.For(Platform.Android).SelectMany(p => p.Commands).Select(Target).OfType<Setting>().Select(t => t.Id).ToHashSet(StringComparer.Ordinal));
+    {
+        var known = Profiles.For(Platform.Android).SelectMany(p => p.Commands).Select(Target).OfType<Setting>().Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+        using var stream = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("legacy_targets.txt")
+            ?? throw new InvalidOperationException("Gömülü eski hedef listesi bulunamadı.");
+        using var reader = new StreamReader(stream);
+        known.UnionWith(reader.ReadToEnd().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return known;
+    });
+
+    internal static readonly TimeSpan ShortIdle = TimeSpan.FromMinutes(2), LongIdle = TimeSpan.FromMinutes(90);
+    /// <summary>Kabuk ne kadar süre sessiz kalabilir: yeniden derleme dakikalarca çıktı vermez, diğer komutlar saniyeler sürer.</summary>
+    internal static TimeSpan IdleLimit(IEnumerable<string> cmds) =>
+        cmds.Any(c => CompileRx().IsMatch(c) || c.StartsWith("pm compile --reset", StringComparison.Ordinal)) ? LongIdle : ShortIdle;
+
+    /// <summary>Her adım bir işaret basar: sessizlik süresi yalnızca gerçekten takılan bir komutta dolar.</summary>
+    internal static string RestoreScript(IReadOnlyList<string> cmds, string mark) =>
+        string.Concat(cmds.Select((c, i) => $"echo {mark}:{i}\n{c} </dev/null >/dev/null 2>&1 || echo {mark}:F{i}\n")) + $"echo {mark}:END\nexit\n";
 
     public static async Task<int> RestoreAsync(string serial, Action<string>? log = null, CancellationToken ct = default)
     {
@@ -324,14 +356,21 @@ public static partial class Android
         var mark = Adb.NewMarker();
         var failed = new HashSet<int>();
         var finished = false;
-        var script = string.Concat(items.Select((x, i) => $"{x.Cmd} </dev/null >/dev/null 2>&1 || echo {mark}:F{i}\n")) + $"echo {mark}:END\nexit\n";
-        await Adb.ShellAsync(serial, script, line =>
+        var cmds = items.Select(x => x.Cmd!).ToList();
+        try
         {
-            if (!line.StartsWith(mark, StringComparison.Ordinal)) return;
-            var tag = line.AsSpan(mark.Length + 1);
-            if (tag is "END") finished = true;
-            else if (tag.StartsWith("F") && int.TryParse(tag[1..], out var i)) lock (failed) failed.Add(i);
-        }, ct);
+            await Adb.ShellAsync(serial, RestoreScript(cmds, mark), line =>
+            {
+                if (!line.StartsWith(mark, StringComparison.Ordinal)) return;
+                var tag = line.AsSpan(mark.Length + 1);
+                if (tag is "END") finished = true;
+                else if (tag.StartsWith("F") && int.TryParse(tag[1..], out var i)) lock (failed) failed.Add(i);
+            }, ct, IdleLimit(cmds));
+        }
+        catch (IdleTimeoutException e)
+        {
+            throw new UserException("Telefon yanıt vermeyi kesti; geri yükleme yarıda kaldı. Yedek korunuyor, cihazı yeniden bağlayıp tekrar deneyebilirsin.", e);
+        }
 
         if (!finished) throw new UserException("Cihazla bağlantı yarıda kesildi; yedek korunuyor, tekrar deneyebilirsin.");
         log?.Invoke($"{items.Count - failed.Count:N0}/{items.Count:N0} ayar geri yüklendi.");

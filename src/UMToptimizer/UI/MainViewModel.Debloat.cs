@@ -74,7 +74,24 @@ public sealed partial class MainViewModel
     ];
 
     private LevelFilter _debloatLevel;
-    public LevelFilter DebloatLevel { get => _debloatLevel; set { if (value is not null && Set(ref _debloatLevel, value)) RefreshRows(); } }
+    public LevelFilter DebloatLevel
+    {
+        get => _debloatLevel;
+        set
+        {
+            if (value is null || !Set(ref _debloatLevel, value)) return;
+            // Görünmez hâle gelen seçimler bırakılır: daha güvenli bir düzeye geçen kullanıcı, önceki düzeyde işaretlediği
+            // riskli paketleri görmeden kaldırmasın. (Arama seçimleri korur; aramayla birden çok paket toplanabilir.)
+            _bulkSelect = true;
+            try
+            {
+                foreach (var r in _allRows)
+                    if (r.IsSelected && !r.Removed && value.Level is { } level && r.Level != level) r.IsSelected = false;
+            }
+            finally { _bulkSelect = false; }
+            RefreshRows();
+        }
+    }
 
     private int _debloatView;
     public int DebloatView
@@ -116,7 +133,11 @@ public sealed partial class MainViewModel
 
     private void UpdateDebloatState()
     {
-        if (_debloatSerial is not null && !IsBusy && Device?.Serial != _debloatSerial) ClearDebloat();
+        // Liste yalnızca kullanıcı başka bir cihaz seçtiğinde ya da taranan cihaz gerçekten ayrıldığında silinir. Cihaz listesi
+        // yenilenirken ComboBox seçimi bir anlığına null yapar; bu, taranmış listeyi ve seçimleri silmemeli.
+        if (_debloatSerial is not null && !IsBusy
+            && ((Device is not null && Device.Serial != _debloatSerial) || !Devices.Any(d => d.Serial == _debloatSerial)))
+            ClearDebloat();
 
         ScanWhy = ApplyAndroidWhy;
         CanScan = ScanWhy is null;
@@ -266,10 +287,17 @@ public sealed partial class MainViewModel
             }
             finally
             {
-                try { rows = await LoadRowsAsync(d.Serial, _life.Token); }
-                catch (Exception e) when (e is UserException or OperationCanceledException) { rows = null; }
+                // Paket durumları değişti; liste yeniden okunur. Kullanıcı iptal ettiyse uzun bir tarama başlatılmaz (liste
+                // temizlenir, yeniden taranabilir). Tarama hatası asıl sonucu/hatayı gölgelemez.
+                rows = null;
+                if (!ct.IsCancellationRequested)
+                {
+                    try { rows = await LoadRowsAsync(d.Serial, ct); }
+                    catch (Exception e) when (e is not OperationCanceledException) { if (e is not UserException) CrashLog.Write("Debloat.Rescan", e); }
+                    catch (OperationCanceledException) { }
+                }
             }
-        });
+        }, "Paket işlemi yarıda kesilecek. O ana kadar yapılanlar kayda geçer; \"Kaldırılmış\" görünümünden geri getirebilirsin.");
         if (_life.IsCancellationRequested) return;
         if (rows is not null && Device?.Serial == d.Serial) SetRows(d.Serial, rows); else ClearDebloat();
         if (allDone) ActivityVisible = false;

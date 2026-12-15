@@ -24,10 +24,16 @@ public sealed record AdbDevice(string Serial, string State, string Model)
     internal static List<AdbDevice> ParseAll(string text) =>
         text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(Parse).OfType<AdbDevice>().ToList();
 
+    // adb (system/core/adb/transport.cpp) bağlantı durumları; "no permissions" iki sözcüktür.
+    private static readonly HashSet<string> KnownStates = new(StringComparer.Ordinal)
+        { "device", "unauthorized", "offline", "recovery", "sideload", "bootloader", "host", "rescue", "authorizing", "connecting", "unknown", "no" };
+
     public static AdbDevice? Parse(string line)
     {
         var t = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (t.Length < 2 || line.StartsWith("List of", StringComparison.Ordinal) || line.StartsWith('*') || !Adb.IsSafeSerial(t[0])) return null;
+        if (t.Length < 2 || line.StartsWith("List of", StringComparison.Ordinal) || line.StartsWith('*') || !Adb.IsSafeSerial(t[0])
+            || !KnownStates.Contains(t[1])) return null; // adb'nin durum/uyarı satırları ("adb server version …") cihaz sayılmaz
+
         return new(t[0], t[1], t.Skip(2).FirstOrDefault(x => x.StartsWith("model:", StringComparison.Ordinal))?[6..] ?? "");
     }
 }
@@ -55,13 +61,30 @@ public static partial class Adb
 
     [GeneratedRegex(@"^[A-Za-z0-9._:\[\]%\-]{1,128}\z")] private static partial Regex SerialRx();
 
-    /// <summary>Cihaz çıktısındaki ilerleme işaretçisi: 128 bit rastgele; cihaz tahmin edip sahte "bitti/başarısız" satırı basamaz.</summary>
+    /// <summary>
+    /// Cihaz çıktısındaki ilerleme işaretçisi: 128 bit rastgele; komutların kendi çıktısı (paket adı, ayar değeri) yanlışlıkla
+    /// işaret satırına benzeyemez. Kimlik doğrulama değildir: betik cihaza gönderildiği için kötü niyetli bir cihaz işareti
+    /// görüp taklit edebilir; sonuç yalnızca kayıt tutmak için kullanılır, güvenlik kararı için değil.
+    /// </summary>
     internal static string NewMarker() => "@@" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
 
     public static bool IsSafeSerial(string? serial) => serial is { Length: > 0 } && serial[0] != '-' && SerialRx().IsMatch(serial);
 
     private static string Checked(string serial) =>
         IsSafeSerial(serial) ? serial : throw new UserException("Geçersiz cihaz seri numarası.");
+
+    /// <summary>
+    /// Uygulama yönetici olarak çalışıyorsa, kullanıcının yazabildiği yerlerden (UMTOPT_ADB, kaydedilmiş yol, PATH…) gelen
+    /// adb.exe yalnızca Google imzalıysa kullanılır: yükseltilmemiş bir zararlı oraya kendi programını koyup yönetici
+    /// hakkıyla çalıştıramasın. Normal (yükseltilmemiş) çalışmada bu bir ayrıcalık kazancı değildir; seçim serbesttir.
+    /// </summary>
+    internal static bool Acceptable(string file, bool elevated) => !elevated || Authenticode.IsSignedBy(file, "Google LLC");
+
+    private static bool IsElevated()
+    {
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        return new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+    }
 
     private static string? Locate()
     {
@@ -87,7 +110,8 @@ public static partial class Adb
                     .Where(d => d.Length > 0 && d.IndexOfAny(IOPath.GetInvalidPathChars()) < 0)
                     .Select(d => IOPath.Combine(d, "adb.exe")),
             ];
-            return candidates.FirstOrDefault(c => !string.IsNullOrWhiteSpace(c) && IOPath.IsPathFullyQualified(c) && File.Exists(c));
+            var elevated = IsElevated();
+            return candidates.FirstOrDefault(c => !string.IsNullOrWhiteSpace(c) && IOPath.IsPathFullyQualified(c) && File.Exists(c) && Acceptable(c, elevated));
         }
         catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
@@ -186,11 +210,14 @@ public static partial class Adb
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    public static Task<ProcResult> RunAsync(IEnumerable<string> args, string? stdin = null, Action<string>? onLine = null, CancellationToken ct = default)
-        => Proc.RunAsync(Exe, args, stdin, onLine, ct);
+    /// <summary>Varsayılan sessizlik süresi: cihaz listesi, ayar okuma ve paket taraması saniyeler sürer.</summary>
+    internal static readonly TimeSpan DefaultIdle = TimeSpan.FromSeconds(60);
 
-    public static Task<ProcResult> ShellAsync(string serial, string script, Action<string>? onLine = null, CancellationToken ct = default)
-        => RunAsync(["-s", Checked(serial), "shell"], script, onLine, ct);
+    public static Task<ProcResult> RunAsync(IEnumerable<string> args, string? stdin = null, Action<string>? onLine = null, CancellationToken ct = default, TimeSpan? idleTimeout = null)
+        => Proc.RunAsync(Exe, args, stdin, onLine, ct, idleTimeout ?? DefaultIdle);
+
+    public static Task<ProcResult> ShellAsync(string serial, string script, Action<string>? onLine = null, CancellationToken ct = default, TimeSpan? idleTimeout = null)
+        => RunAsync(["-s", Checked(serial), "shell"], script, onLine, ct, idleTimeout);
 
     public static async Task<List<AdbDevice>> DevicesAsync(CancellationToken ct = default)
     {
@@ -225,6 +252,9 @@ public static partial class Adb
 
     public static async Task WatchAsync(Action<IReadOnlyList<AdbDevice>> onChange, CancellationToken ct)
     {
+        // Tek bir geçici hata (ADB sunucusu yeniden başlarken vb.) cihaz listesini boşaltmaz: seçili cihaz, süren tarama ve
+        // taranmış Debloat listesi kaybolmasın. Art arda ikinci hatada cihaz yok sayılır.
+        var failures = 0;
         while (!ct.IsCancellationRequested)
         {
             try
@@ -234,7 +264,7 @@ public static partial class Adb
                     using (var limit = CancellationTokenSource.CreateLinkedTokenSource(ct))
                     {
                         limit.CancelAfter(TimeSpan.FromSeconds(20));
-                        try { onChange(await DevicesAsync(limit.Token).ConfigureAwait(false)); }
+                        try { onChange(await DevicesAsync(limit.Token).ConfigureAwait(false)); failures = 0; }
                         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new UserException("ADB yanıt vermedi."); }
                     }
                     var psi = new ProcessStartInfo(adb) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
@@ -256,6 +286,7 @@ public static partial class Adb
                                 var body = new byte[length];
                                 if (!await ReadExactAsync(stream, body, ct)) break;
                                 onChange(AdbDevice.ParseAll(Encoding.UTF8.GetString(body)));
+                                failures = 0;
                             }
                         }
                         finally
@@ -273,7 +304,7 @@ public static partial class Adb
             catch (Exception e)
             {
                 if (e is not UserException) CrashLog.Write("Adb.WatchAsync", e);
-                try { Refresh(); onChange([]); } catch (Exception inner) { CrashLog.Write("Adb.WatchAsync.onChange", inner); }
+                try { Refresh(); if (++failures >= 2) onChange([]); } catch (Exception inner) { CrashLog.Write("Adb.WatchAsync.onChange", inner); }
                 try { await Task.Delay(3000, ct); } catch (OperationCanceledException) { return; }
             }
         }
