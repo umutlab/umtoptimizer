@@ -194,6 +194,9 @@ public static class Proc
             catch (IOException) { }
 
             await p.WaitForExitAsync(idle.Token).ConfigureAwait(false);
+            // Süreç çıktıktan sonra eşzamansız okunan çıktının sonu henüz işlenmemiş olabilir; yalnızca parametresiz
+            // WaitForExit yönlendirilmiş akışların sonuna kadar okunmasını garanti eder (son satırlar ve taşma denetimi).
+            p.WaitForExit();
         }
         catch (OperationCanceledException e)
         {
