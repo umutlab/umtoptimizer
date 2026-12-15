@@ -1,6 +1,6 @@
 ﻿
 #ifndef AppVersion
-  #define AppVersion "4.3.0"
+  #define AppVersion "4.3.1"
 #endif
 #define AppName "UMToptimizer"
 #define AppExe  "UMToptimizer.exe"

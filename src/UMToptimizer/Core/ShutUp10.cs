@@ -12,7 +12,10 @@ public static class ShutUp10
 {
     public const string Url = "https://dl5.oo-software.com/files/ooshutup10/OOSU10.exe";
     public const string Publisher = "O&O Software GmbH";
-    private const long MaxBytes = 32L * 1024 * 1024;
+    // Güvenlik sınırı: gerçek dosya 75,8 MB (Aralık 2026) ve sürümlerle büyüyor; sınır ona bol pay bırakır.
+    internal const long MaxBytes = 256L * 1024 * 1024;
+    // Bu süre boyunca hiç veri gelmezse indirme bırakılır (yavaş ama ilerleyen indirme kesilmez).
+    private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(60);
 
     public static string ExePath => Path.Combine(AppPaths.Root, "tools", "OOSU10.exe");
 
@@ -24,21 +27,35 @@ public static class ShutUp10
     }
 
     /// <summary>En yeni sürümü indirir; indirme başarısızsa daha önce doğrulanmış kopya kullanılır.</summary>
-    public static async Task<string> DownloadAsync(IProgress<double>? progress, Action<string>? log, CancellationToken ct)
+    public static Task<string> DownloadAsync(IProgress<double>? progress, Action<string>? log, CancellationToken ct) =>
+        DownloadAsync(progress, log, ct, null, ExePath);
+
+    internal static async Task<string> DownloadAsync(IProgress<double>? progress, Action<string>? log, CancellationToken ct,
+        HttpMessageHandler? handler, string exePath, TimeSpan? stallTimeout = null)
     {
-        var dir = Directory.CreateDirectory(Path.GetDirectoryName(ExePath)!).FullName;
+        var dir = Directory.CreateDirectory(Path.GetDirectoryName(exePath)!).FullName;
         var part = Path.Combine(dir, $".OOSU10-{Guid.NewGuid():N}.exe");
         try
         {
             log?.Invoke($"İndiriliyor: {Url}");
-            try { await DownloadToAsync(part, progress, ct).ConfigureAwait(false); }
-            catch (Exception e) when (e is HttpRequestException or IOException or InvalidDataException
+            try { await DownloadToAsync(part, progress, ct, handler, stallTimeout).ConfigureAwait(false); }
+            catch (TooLargeException e)
+            {
+                // Bağlantı sorunu değildir: dosya güvenlik sınırını aştı. Önceki doğrulanmış kopya varsa onunla devam edilir.
+                if (Authenticode.IsSignedBy(exePath, Publisher))
+                {
+                    log?.Invoke("İndirilen dosya beklenenden büyük; daha önce indirilmiş (imzası doğrulanmış) kopya kullanılıyor.");
+                    return exePath;
+                }
+                throw new UserException($"O&O ShutUp10++ dosyası beklenenden büyük ({e.Bytes / (1024 * 1024)} MB'tan fazla); güvenlik için indirilmedi.", e);
+            }
+            catch (Exception e) when (e is HttpRequestException or IOException
                                       || (e is OperationCanceledException && !ct.IsCancellationRequested))
             {
-                if (Authenticode.IsSignedBy(ExePath, Publisher))
+                if (Authenticode.IsSignedBy(exePath, Publisher))
                 {
                     log?.Invoke("İndirilemedi; daha önce indirilmiş (imzası doğrulanmış) kopya kullanılıyor.");
-                    return ExePath;
+                    return exePath;
                 }
                 throw new UserException("O&O ShutUp10++ indirilemedi. İnternet bağlantını kontrol edip tekrar dene.", e);
             }
@@ -47,14 +64,14 @@ public static class ShutUp10
                 throw new UserException("İndirilen dosyanın imzası doğrulanamadı (O&O Software GmbH değil); güvenlik için çalıştırılmadı.");
             log?.Invoke("✓ İmza doğrulandı: O&O Software GmbH");
 
-            try { File.Move(part, ExePath, overwrite: true); }
+            try { File.Move(part, exePath, overwrite: true); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 // Önceki kopya açıksa üzerine yazılamaz; o kopya da doğrulanmışsa onunla devam edilir.
-                if (Authenticode.IsSignedBy(ExePath, Publisher)) { log?.Invoke("Önceki (imzası doğrulanmış) kopya kullanılıyor."); return ExePath; }
+                if (Authenticode.IsSignedBy(exePath, Publisher)) { log?.Invoke("Önceki (imzası doğrulanmış) kopya kullanılıyor."); return exePath; }
                 throw new UserException("O&O ShutUp10++ zaten açık olabilir; kapatıp tekrar dene.", e);
             }
-            return ExePath;
+            return exePath;
         }
         finally
         {
@@ -63,21 +80,35 @@ public static class ShutUp10
         }
     }
 
-    private static async Task DownloadToAsync(string file, IProgress<double>? progress, CancellationToken ct)
+    /// <summary>İndirilen dosya güvenlik sınırını aştı (bağlantı hatasıyla karıştırılmasın diye ayrı tür).</summary>
+    private sealed class TooLargeException(long bytes) : Exception("Dosya beklenenden büyük.")
     {
-        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
-        using var response = await http.GetAsync(Url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        public long Bytes { get; } = bytes;
+    }
+
+    internal static async Task DownloadToAsync(string file, IProgress<double>? progress, CancellationToken ct,
+        HttpMessageHandler? handler = null, TimeSpan? stallTimeout = null)
+    {
+        // ResponseHeadersRead ile HttpClient.Timeout yalnızca başlıklara kadar geçerlidir; gövde okuması kapsanmaz.
+        // Bunun yerine sessizlik süresi kullanılır: her gelen veride sıfırlanır, takılan sunucu sonsuza dek beklenmez.
+        var stall = stallTimeout ?? StallTimeout;
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        idle.CancelAfter(stall);
+        using var http = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
+        http.Timeout = Timeout.InfiniteTimeSpan;
+        using var response = await http.GetAsync(Url, HttpCompletionOption.ResponseHeadersRead, idle.Token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         if (response.RequestMessage?.RequestUri?.Scheme != Uri.UriSchemeHttps) throw new HttpRequestException("HTTPS dışı yönlendirme");
         var total = response.Content.Headers.ContentLength ?? 0;
-        if (total > MaxBytes) throw new InvalidDataException("Dosya beklenenden büyük.");
-        await using var input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        if (total > MaxBytes) throw new TooLargeException(MaxBytes);
+        await using var input = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false);
         await using var output = File.Create(file);
         var buffer = new byte[81920];
         long done = 0;
-        for (int n; (n = await input.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0;)
+        for (int n; (n = await input.ReadAsync(buffer, idle.Token).ConfigureAwait(false)) > 0;)
         {
-            if ((done += n) > MaxBytes) throw new InvalidDataException("Dosya beklenenden büyük.");
+            idle.CancelAfter(stall);
+            if ((done += n) > MaxBytes) throw new TooLargeException(MaxBytes);
             await output.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
             if (total > 0) progress?.Report(Math.Min(1, done / (double)total));
         }

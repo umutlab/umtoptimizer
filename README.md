@@ -50,15 +50,15 @@
 
 | Dosya | Açıklama |
 |---|---|
-| `UMToptimizer-Setup-4.3.0.exe` | Kurulum sihirbazı. "Yalnızca benim için" seçilirse yönetici izni istemez. İsteğe bağlı olarak ADB'yi de indirir. |
-| `UMToptimizer-4.3.0-portable.exe` | Kurulum gerektirmeyen tek dosya. |
+| `UMToptimizer-Setup-4.3.1.exe` | Kurulum sihirbazı. "Yalnızca benim için" seçilirse yönetici izni istemez. İsteğe bağlı olarak ADB'yi de indirir. |
+| `UMToptimizer-4.3.1-portable.exe` | Kurulum gerektirmeyen tek dosya. |
 
 - **Gereksinim:** Windows 10 1809 veya üzeri, x64. .NET kurulu olması gerekmez (self-contained).
 - **SmartScreen:** Dosyalar imzalı değildir; "bilinmeyen yayımcı" uyarısında **Ek bilgi → Yine de çalıştır** seçin.
 - **Doğrulama:** Sürüm dosyaları bu depodaki kaynaktan GitHub Actions ile derlenir ([release.yml](.github/workflows/release.yml)). İndirdiğiniz dosyanın özetini sürüm notlarındaki SHA-256 değeriyle karşılaştırabilirsiniz:
 
   ```powershell
-  Get-FileHash .\UMToptimizer-4.3.0-portable.exe
+  Get-FileHash .\UMToptimizer-4.3.1-portable.exe
   ```
 
 ## Özellikler
@@ -186,6 +186,15 @@ Güvenlik açığı bildirmek için lütfen [Issues](https://github.com/umutlab/
 
 ## Sürüm geçmişi
 
+### 4.3.1
+
+O&O ShutUp10++ düğmesinin "indirilemedi" hatası düzeltildi. Ayrıntılı liste: [docs/release-notes/v4.3.1.md](docs/release-notes/v4.3.1.md).
+
+| Konu | Değişiklik |
+|---|---|
+| O&O ShutUp10++ | O&O'nun 75,8 MB'lık yeni sürümü 32 MB indirme sınırına takılıyor ve "İnternet bağlantını kontrol et" diye yanlış hata veriyordu. Sınır 256 MB oldu; dosya yine yalnızca imzası doğrulanırsa çalıştırılır. Sınır aşılırsa artık "dosya beklenenden büyük" yazar. |
+| Takılan indirme | Sunucu yanıt vermeyi bırakırsa indirme 60 saniye sonra durur; düğme süresiz takılı kalmaz. |
+
 ### 4.3.0
 
 Kararlılık ve güvenlik sürümü; güncelleme bildirimi eklendi. Ayrıntılı liste: [docs/release-notes/v4.3.0.md](docs/release-notes/v4.3.0.md).
@@ -300,7 +309,7 @@ winget install Microsoft.DotNet.SDK.10 JRSoftware.InnoSetup
 .\build.ps1 -NoSetup
 ```
 
-- `.\build.ps1`: test → publish → `dist\UMToptimizer-Setup-4.3.0.exe` + `.sha256`
+- `.\build.ps1`: test → publish → `dist\UMToptimizer-Setup-4.3.1.exe` + `.sha256`
 - `.\build.ps1 -NoSetup`: Inno Setup olmadan test → `publish\UMToptimizer.exe`
 - `v1.2.3` biçiminde bir etiket gönderildiğinde GitHub Actions test eder, derler ve sürümü otomatik yayımlar.
 
