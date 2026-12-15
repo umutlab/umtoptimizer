@@ -127,6 +127,7 @@ public static class Proc
     // Kötü niyetli ya da takılan bir cihaz sınırsız çıktı üreterek belleği/günlükleri dolduramasın.
     internal const int MaxOutputChars = 4 * 1024 * 1024, MaxLineChars = 8 * 1024;
     internal const long MaxStreamChars = 32L * 1024 * 1024;
+    private static readonly TimeSpan KillWait = TimeSpan.FromSeconds(10);
 
     internal static string IdleMessage(string name, TimeSpan limit) =>
         $"{name} {(limit >= TimeSpan.FromMinutes(2) ? $"{limit.TotalMinutes:N0} dakikadır" : $"{limit.TotalSeconds:N0} saniyedir")} yanıt vermedi; işlem durduruldu. Kabloyu ve telefon ekranını kontrol edip tekrar dene.";
@@ -200,7 +201,14 @@ public static class Proc
         }
         catch (OperationCanceledException e)
         {
-            try { p.Kill(entireProcessTree: true); } catch (Exception k) when (k is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            try
+            {
+                p.Kill(entireProcessTree: true);
+                // Kill beklemeden döner: süreç bir süre daha açık dosya/cihaz tutabilir. Sonraki işlem onunla çakışmasın
+                // (ör. aynı dosyayı silme, adb'yi yeniden çağırma) diye sınırlı süre çıkması beklenir.
+                p.WaitForExit(KillWait);
+            }
+            catch (Exception k) when (k is InvalidOperationException or System.ComponentModel.Win32Exception) { }
             if (ct.IsCancellationRequested) throw;
             if (Volatile.Read(ref flooded)) throw new UserException($"{Path.GetFileNameWithoutExtension(file)} çok fazla çıktı üretti; işlem durduruldu.", e);
             if (idleTimeout is not { } t) throw;

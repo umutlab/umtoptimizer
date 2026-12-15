@@ -12,7 +12,7 @@ if (-not $NoSetup -and -not $iscc) { throw 'Inno Setup 6 bulunamadı: winget ins
 
 if (-not $SkipTests) {
     Write-Host '==> Testler (xUnit + PowerShell betik testleri)' -ForegroundColor Cyan
-    & $dotnet test "$root\tests\UMToptimizer.Tests\UMToptimizer.Tests.csproj" --nologo -v q
+    & $dotnet test "$root\tests\UMToptimizer.Tests\UMToptimizer.Tests.csproj" --nologo -v q --logger 'console;verbosity=minimal'
     if ($LASTEXITCODE) { throw 'C# testleri başarısız; setup üretilmedi.' }
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root\tests\WindowsScript.Tests.ps1"
     if ($LASTEXITCODE) { throw 'PowerShell testleri başarısız; setup üretilmedi.' }
