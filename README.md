@@ -50,15 +50,15 @@
 
 | Dosya | Açıklama |
 |---|---|
-| `UMToptimizer-Setup-4.2.0.exe` | Kurulum sihirbazı. "Yalnızca benim için" seçilirse yönetici izni istemez. İsteğe bağlı olarak ADB'yi de indirir. |
-| `UMToptimizer-4.2.0-portable.exe` | Kurulum gerektirmeyen tek dosya. |
+| `UMToptimizer-Setup-4.3.0.exe` | Kurulum sihirbazı. "Yalnızca benim için" seçilirse yönetici izni istemez. İsteğe bağlı olarak ADB'yi de indirir. |
+| `UMToptimizer-4.3.0-portable.exe` | Kurulum gerektirmeyen tek dosya. |
 
 - **Gereksinim:** Windows 10 1809 veya üzeri, x64. .NET kurulu olması gerekmez (self-contained).
 - **SmartScreen:** Dosyalar imzalı değildir; "bilinmeyen yayımcı" uyarısında **Ek bilgi → Yine de çalıştır** seçin.
 - **Doğrulama:** Sürüm dosyaları bu depodaki kaynaktan GitHub Actions ile derlenir ([release.yml](.github/workflows/release.yml)). İndirdiğiniz dosyanın özetini sürüm notlarındaki SHA-256 değeriyle karşılaştırabilirsiniz:
 
   ```powershell
-  Get-FileHash .\UMToptimizer-4.2.0-portable.exe
+  Get-FileHash .\UMToptimizer-4.3.0-portable.exe
   ```
 
 ## Özellikler
@@ -186,9 +186,9 @@ Güvenlik açığı bildirmek için lütfen [Issues](https://github.com/umutlab/
 
 ## Sürüm geçmişi
 
-### Yayımlanmamış
+### 4.3.0
 
-Kararlılık ve güvenlik sürümü; güncelleme bildirimi eklendi.
+Kararlılık ve güvenlik sürümü; güncelleme bildirimi eklendi. Ayrıntılı liste: [docs/release-notes/v4.3.0.md](docs/release-notes/v4.3.0.md).
 
 | Konu | Değişiklik |
 |---|---|
@@ -300,7 +300,7 @@ winget install Microsoft.DotNet.SDK.10 JRSoftware.InnoSetup
 .\build.ps1 -NoSetup
 ```
 
-- `.\build.ps1`: test → publish → `dist\UMToptimizer-Setup-4.2.0.exe` + `.sha256`
+- `.\build.ps1`: test → publish → `dist\UMToptimizer-Setup-4.3.0.exe` + `.sha256`
 - `.\build.ps1 -NoSetup`: Inno Setup olmadan test → `publish\UMToptimizer.exe`
 - `v1.2.3` biçiminde bir etiket gönderildiğinde GitHub Actions test eder, derler ve sürümü otomatik yayımlar.
 
