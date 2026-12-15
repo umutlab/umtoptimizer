@@ -9,7 +9,7 @@ using Xunit;
 
 namespace UMToptimizer.Tests;
 
-internal sealed class FakeBackend : Backend
+internal class FakeBackend : Backend
 {
     public string? AdbPath = @"C:\fake\adb.exe";
     public List<AdbDevice> DeviceList = [];
@@ -21,8 +21,12 @@ internal sealed class FakeBackend : Backend
 
     public override string? LocateAdb() => AdbPath;
     public override string? CurrentAdb() => AdbPath;
+    public int Watches;
+    public Action<IReadOnlyList<AdbDevice>>? Push;
     public override async Task WatchDevicesAsync(Action<IReadOnlyList<AdbDevice>> onChange, CancellationToken ct)
     {
+        Interlocked.Increment(ref Watches);
+        Push = onChange;
         onChange(DeviceList);
         await Task.Delay(Timeout.Infinite, ct);
     }
@@ -53,8 +57,19 @@ internal sealed class FakeBackend : Backend
     }
     public override IReadOnlyDictionary<string, DateTimeOffset> DebloatHistory(string serial) => new Dictionary<string, DateTimeOffset>();
     public override UadEntry? DescribePackage(string package) => Uad.GetValueOrDefault(package);
+
+    public AppSettings Settings = new() { AutoCheckUpdates = false };
+    public Func<Task<ReleaseInfo?>> Latest = () => Task.FromResult<ReleaseInfo?>(null);
+    public Version Version = new(4, 2, 0);
+    public List<Uri> Opened = [];
+    public override AppSettings LoadSettings() => Settings;
+    public override void SaveSettings(AppSettings s) { Calls.Add($"settings:{s.AutoCheckUpdates}:{s.SkippedVersion}"); Settings = s; }
+    public override Version AppVersion => Version;
+    public override Task<ReleaseInfo?> LatestReleaseAsync(CancellationToken ct) { Calls.Add("check"); return Latest(); }
+    public override void OpenPage(Uri page) => Opened.Add(page);
 }
 
+[Collection("CrashLog")]
 public sealed class ViewModelTests
 {
     private static readonly AdbDevice Phone = new("R58M12", "device", "SM_A525F");
@@ -217,12 +232,14 @@ public sealed class ViewModelTests
     public async Task AndroidApply_BatchesLogAndProgress_ThenOffersReboot()
     {
         var release = new TaskCompletionSource();
+        var logged = new TaskCompletionSource();
         var backend = new FakeBackend
         {
             DeviceList = [Phone],
             Apply = async (progress, log, _) =>
             {
                 for (var i = 1; i <= 500; i++) { log("satır " + i); progress(i, 1000); }
+                logged.SetResult();
                 await release.Task;
                 return new ApplyResult(1000, ["cmd power set-mode 1"], 990, "log");
             },
@@ -233,7 +250,8 @@ public sealed class ViewModelTests
 
         vm.ApplyAndroidCommand.Execute(null);
         await Answer(vm, yes: true);
-        await Until(() => backend.Calls.Count == 1, "uygulama başladı");
+        // Calls.Add döngüden önce çalışır: sayıyı değil, 500 satırın gerçekten yazılmasını bekle.
+        await logged.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.True(vm.IsBusy);
         Assert.True(vm.CanCancel);
         Assert.False(vm.CanApplyWindows);
@@ -247,6 +265,87 @@ public sealed class ViewModelTests
         await Answer(vm, yes: true);
         await Until(() => backend.Calls.Contains("reboot:R58M12") && !vm.IsBusy, "yeniden başlatma");
         Assert.Equal(NoticeKind.Success, vm.Notice!.Kind);
+    }
+
+    // Root olmadan setprop ile yazılan debug.* özellikleri yeniden başlatmada silinir.
+    [Fact]
+    public async Task AndroidApply_RebootPrompt_WarnsThatTemporarySettingsAreLost()
+    {
+        var backend = new FakeBackend { DeviceList = [Phone] };
+        using var vm = await Started(backend);
+        Assert.Contains(vm.AndroidProfile!.Commands, c => c.StartsWith("setprop ", StringComparison.Ordinal));
+
+        vm.ApplyAndroidCommand.Execute(null);
+        await Answer(vm, yes: true);
+        await Until(() => vm.Confirm is { Yes: "Yeniden başlat" }, "yeniden başlatma sorusu");
+        Assert.Contains("sıfırlanır", vm.Confirm!.Text);
+        await Answer(vm, yes: false);
+    }
+
+    [Fact]
+    public async Task Close_WhileIdle_IsAllowedImmediately()
+    {
+        using var vm = await Started(new FakeBackend());
+        Assert.True(vm.TryClose(() => throw new InvalidOperationException("çağrılmamalı")));
+        Assert.Null(vm.Confirm);
+    }
+
+    [Fact]
+    public async Task Close_WhileBusy_AsksFirst_AndKeepsWorkingOnNo()
+    {
+        var backend = new FakeBackend { DeviceList = [Phone], Apply = async (_, _, ct) => { await Task.Delay(Timeout.Infinite, ct); return null!; } };
+        using var vm = await Started(backend);
+        vm.ApplyAndroidCommand.Execute(null);
+        await Answer(vm, yes: true);
+        await Until(() => vm.IsBusy, "çalışıyor");
+
+        var closed = false;
+        Assert.False(vm.TryClose(() => closed = true));
+        await Until(() => vm.Confirm is not null, "kapatma sorusu");
+        Assert.Contains("yarıda", vm.Confirm!.Text);
+        await Answer(vm, yes: false);
+        await Task.Delay(50);
+        Assert.False(closed);
+        Assert.True(vm.IsBusy);
+    }
+
+    [Fact]
+    public async Task Close_WhileDownloadingAdb_DoesNotTalkAboutRestore()
+    {
+        var gate = new TaskCompletionSource();
+        var backend = new BlockingInstallBackend(gate.Task);
+        using var vm = await Started(backend);
+        vm.InstallAdbCommand.Execute(null);
+        await Until(() => vm.IsBusy, "indiriliyor");
+
+        Assert.False(vm.TryClose(() => { }));
+        await Until(() => vm.Confirm is not null, "kapatma sorusu");
+        Assert.DoesNotContain("Geri yükleme", vm.Confirm!.Text);
+        Assert.DoesNotContain("Windows profili", vm.Confirm.Text);
+        await Answer(vm, yes: false);
+        gate.SetResult();
+    }
+
+    private sealed class BlockingInstallBackend(Task gate) : FakeBackend
+    {
+        public override async Task InstallAdbAsync(IProgress<double> progress, CancellationToken ct) => await gate.WaitAsync(ct);
+    }
+
+    [Fact]
+    public async Task Close_WhileBusy_Yes_CancelsTheOperation_ThenCloses()
+    {
+        var backend = new FakeBackend { DeviceList = [Phone], Apply = async (_, _, ct) => { await Task.Delay(Timeout.Infinite, ct); return null!; } };
+        using var vm = await Started(backend);
+        vm.ApplyAndroidCommand.Execute(null);
+        await Answer(vm, yes: true);
+        await Until(() => vm.IsBusy, "çalışıyor");
+
+        var closed = false;
+        Assert.False(vm.TryClose(() => closed = true));
+        await Answer(vm, yes: true);
+        await Until(() => closed, "kapandı");
+        Assert.False(vm.IsBusy);
+        Assert.True(vm.TryClose(() => throw new InvalidOperationException("ikinci kez sorulmamalı")));
     }
 
     [Fact]
@@ -332,6 +431,186 @@ public sealed class ViewModelTests
         vm.GoCommand.Execute("çöp");
         Assert.Equal(4, vm.Page);
     }
+    [Fact]
+    public async Task Start_Twice_WatchesDevicesOnlyOnce()
+    {
+        var backend = new FakeBackend();
+        using var vm = await Started(backend);
+        vm.Start();
+        await Task.Delay(100);
+        Assert.Equal(1, backend.Watches);
+    }
+
+    [Fact]
+    public async Task FailureWhileStartingAnOperation_DoesNotLeaveTheAppBusy()
+    {
+        var backend = new FakeBackend();
+        using var vm = await Started(backend);
+        var fail = true;
+        vm.LogCleared += () => { if (fail) throw new InvalidOperationException("görünüm hatası"); };
+        vm.Page = 1;
+        vm.ApplyWindowsCommand.Execute(null);
+        await Answer(vm, true);
+        await Until(() => vm.Notice is not null, "hata bildirimi");
+        Assert.False(vm.IsBusy);
+        fail = false;
+        vm.ApplyWindowsCommand.Execute(null);
+        await Answer(vm, true);
+        await Until(() => backend.Calls.Contains("windows:Standard"), "ikinci deneme çalışır");
+    }
+
+    [Fact]
+    public async Task CancelledScan_DoesNotPromiseBackups()
+    {
+        var backend = new SlowScanBackend { DeviceList = [Phone] };
+        using var vm = await Started(backend);
+        vm.Page = 4;
+        vm.ScanPackagesCommand.Execute(null);
+        await Until(() => vm.IsBusy, "tarama başladı");
+        vm.CancelCommand.Execute(null);
+        await Until(() => !vm.IsBusy && vm.Notice is not null, "iptal");
+        Assert.Equal("İşlem iptal edildi.", vm.Notice!.Text);
+    }
+
+    private sealed class SlowScanBackend : FakeBackend
+    {
+        public override async Task<List<DevicePackage>> ScanPackagesAsync(string serial, CancellationToken ct)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return [];
+        }
+    }
+
+    private static readonly ReleaseInfo NewRelease = new(new Version(4, 3, 0), new Uri("https://github.com/umutlab/umtoptimizer/releases/tag/v4.3.0"));
+
+    [Fact]
+    public async Task Startup_WithAutoCheckOn_ShowsBannerForNewerVersion()
+    {
+        var backend = new FakeBackend { Settings = new() { AutoCheckUpdates = true }, Latest = () => Task.FromResult<ReleaseInfo?>(NewRelease) };
+        using var vm = await Started(backend);
+        await Until(() => vm.Update is not null, "güncelleme şeridi");
+        Assert.Contains("4.3.0", vm.UpdateText);
+        Assert.Contains("4.2.0", vm.UpdateText);
+        Assert.Equal("Sürüm 4.2.0", vm.VersionText);
+    }
+
+    [Fact]
+    public async Task Startup_WithAutoCheckOff_DoesNotTouchTheNetwork()
+    {
+        var backend = new FakeBackend { Latest = () => Task.FromResult<ReleaseInfo?>(NewRelease) };
+        using var vm = await Started(backend);
+        await Task.Delay(100);
+        Assert.DoesNotContain("check", backend.Calls);
+        Assert.Null(vm.Update);
+    }
+
+    [Fact]
+    public async Task Startup_CheckFailure_StaysSilent()
+    {
+        var backend = new FakeBackend { Settings = new() { AutoCheckUpdates = true }, Latest = () => throw new UserException("bağlantı yok") };
+        using var vm = await Started(backend);
+        await Until(() => backend.Calls.Contains("check"), "denetim");
+        await Task.Delay(50);
+        Assert.Null(vm.Notice);
+        Assert.Null(vm.Update);
+    }
+
+    [Fact]
+    public async Task Startup_SkippedVersion_IsNotOfferedAgain()
+    {
+        var backend = new FakeBackend { Settings = new() { AutoCheckUpdates = true, SkippedVersion = "4.3.0" }, Latest = () => Task.FromResult<ReleaseInfo?>(NewRelease) };
+        using var vm = await Started(backend);
+        await Until(() => backend.Calls.Contains("check"), "denetim");
+        await Task.Delay(50);
+        Assert.Null(vm.Update);
+    }
+
+    [Fact]
+    public async Task ManualCheck_ReportsUpToDate_AndShowsSkippedVersionsToo()
+    {
+        var backend = new FakeBackend();
+        using var vm = await Started(backend);
+        vm.CheckUpdatesCommand.Execute(null);
+        await Until(() => !vm.UpdateChecking && vm.UpdateStatus is not null, "denetim sonucu");
+        Assert.Contains("En son sürüm", vm.UpdateStatus);
+
+        backend.Settings = new() { SkippedVersion = "4.3.0" };
+        backend.Latest = () => Task.FromResult<ReleaseInfo?>(NewRelease);
+        vm.CheckUpdatesCommand.Execute(null);
+        await Until(() => vm.Update is not null, "elle denetimde atlanan sürüm de gösterilir");
+    }
+
+    [Fact]
+    public async Task ManualCheck_Failure_IsShownAsStatus_NotAsCrash()
+    {
+        var backend = new FakeBackend { Latest = () => throw new UserException("Güncellemeler denetlenemedi.") };
+        using var vm = await Started(backend);
+        vm.CheckUpdatesCommand.Execute(null);
+        await Until(() => !vm.UpdateChecking && vm.UpdateStatus is not null, "hata durumu");
+        Assert.Equal("Güncellemeler denetlenemedi.", vm.UpdateStatus);
+        Assert.Null(vm.Notice);
+    }
+
+    [Fact]
+    public async Task Banner_Open_LaunchesReleasePage_Skip_RemembersVersion()
+    {
+        var backend = new FakeBackend { Settings = new() { AutoCheckUpdates = true }, Latest = () => Task.FromResult<ReleaseInfo?>(NewRelease) };
+        using var vm = await Started(backend);
+        await Until(() => vm.Update is not null, "şerit");
+        vm.OpenUpdateCommand.Execute(null);
+        Assert.Equal([NewRelease.Page], backend.Opened);
+
+        vm.SkipUpdateCommand.Execute(null);
+        Assert.Null(vm.Update);
+        Assert.Contains("settings:True:4.3.0", backend.Calls);
+    }
+
+    [Fact]
+    public async Task Banner_Dismiss_HidesWithoutSkipping()
+    {
+        var backend = new FakeBackend { Settings = new() { AutoCheckUpdates = true }, Latest = () => Task.FromResult<ReleaseInfo?>(NewRelease) };
+        using var vm = await Started(backend);
+        await Until(() => vm.Update is not null, "şerit");
+        vm.DismissUpdateCommand.Execute(null);
+        Assert.Null(vm.Update);
+        Assert.DoesNotContain(backend.Calls, c => c.StartsWith("settings:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ManualCheck_DuringStartupCheck_ReportsThatCheck()
+    {
+        var pending = new TaskCompletionSource<ReleaseInfo?>();
+        var backend = new FakeBackend { Settings = new() { AutoCheckUpdates = true }, Latest = () => pending.Task };
+        using var vm = await Started(backend);
+        await Until(() => vm.UpdateChecking, "açılış denetimi sürüyor");
+        vm.CheckUpdatesCommand.Execute(null);
+        Assert.Equal("Denetleniyor…", vm.UpdateStatus);
+        pending.SetResult(null);
+        await Until(() => vm.UpdateStatus?.Contains("En son sürüm") == true, "sonuç gösterilir");
+    }
+
+    [Fact]
+    public async Task UnexpectedUpdateFailure_IsSilentOnStartup_AndShownOnManualCheck()
+    {
+        var backend = new FakeBackend { Settings = new() { AutoCheckUpdates = true }, Latest = () => throw new IOException("bağlantı koptu") };
+        using var vm = await Started(backend);
+        await Until(() => backend.Calls.Contains("check") && !vm.UpdateChecking, "açılış denetimi");
+        Assert.Null(vm.Notice);
+        vm.CheckUpdatesCommand.Execute(null);
+        await Until(() => !vm.UpdateChecking && vm.UpdateStatus is not null && vm.UpdateStatus != "Denetleniyor…", "elle denetim");
+        Assert.Contains("denetlenemedi", vm.UpdateStatus);
+        Assert.Null(vm.Notice);
+    }
+
+    [Fact]
+    public async Task AutoCheckToggle_IsSaved()
+    {
+        var backend = new FakeBackend();
+        using var vm = await Started(backend);
+        Assert.False(vm.AutoCheckUpdates);
+        vm.AutoCheckUpdates = true;
+        Assert.Contains("settings:True:", backend.Calls);
+    }
 }
 
 public sealed class DebloatViewModelTests
@@ -377,6 +656,80 @@ public sealed class DebloatViewModelTests
     {
         await Until(() => vm.Confirm is not null, "onay katmanı");
         (yes ? vm.ConfirmYesCommand : vm.ConfirmNoCommand).Execute(null);
+    }
+
+    [Fact]
+    public async Task ScannedList_Survives_TheComboBoxBrieflyClearingTheDevice()
+    {
+        using var vm = await Scanned(Device());
+        vm.DebloatRows[0].IsSelected = true;
+        vm.Device = null; // WPF, cihaz listesi yenilenirken seçimi bir anlığına null yapar
+        Assert.True(vm.DebloatScanned);
+        Assert.Contains(vm.DebloatRows, r => r.IsSelected);
+    }
+
+    [Fact]
+    public async Task ChoosingAnotherPhone_ClearsTheScannedList()
+    {
+        var backend = Device();
+        var other = new AdbDevice("XYZ999", "device", "Pixel");
+        backend.DeviceList = [Phone, other];
+        using var vm = await Scanned(backend);
+        vm.Device = other;
+        Assert.False(vm.DebloatScanned);
+    }
+
+    [Fact]
+    public async Task ChangingTheLevelFilter_DropsSelectionsThatBecomeHidden()
+    {
+        using var vm = await Scanned(Device());
+        vm.DebloatLevel = vm.DebloatLevels.Single(l => l.Level == Removal.Unsafe);
+        vm.DebloatRows.Single(r => r.Name == "com.oem.core").IsSelected = true;
+        vm.DebloatLevel = vm.DebloatLevels[0];
+        vm.DebloatRows.Single(r => r.Name == "com.oem.bloat").IsSelected = true;
+        Assert.Equal("Seçilenleri kaldır (1)", vm.DebloatAction);
+    }
+
+    [Fact]
+    public async Task Search_KeepsSelectionsAcrossQueries()
+    {
+        using var vm = await Scanned(Device());
+        vm.DebloatSearch = "bloat";
+        vm.DebloatRows.Single().IsSelected = true;
+        vm.DebloatSearch = "tips";
+        vm.DebloatRows.Single().IsSelected = true;
+        Assert.Equal("Seçilenleri kaldır (2)", vm.DebloatAction);
+    }
+
+    [Fact]
+    public async Task CancellingRemoval_DoesNotStartAnotherFullScan()
+    {
+        var backend = new SlowDebloatBackend
+        {
+            DeviceList = [Phone],
+            Packages = [new("com.oem.bloat", false)],
+            Uad = new() { ["com.oem.bloat"] = Entry(Removal.Recommended) },
+        };
+        using var vm = await Scanned(backend);
+        vm.DebloatRows[0].IsSelected = true;
+        vm.DebloatCommand.Execute(null);
+        await Confirm(vm, true);
+        await Until(() => vm.IsBusy, "kaldırma başladı");
+        var scans = backend.Scans;
+        vm.CancelCommand.Execute(null);
+        await Until(() => !vm.IsBusy, "iptal");
+        Assert.Equal(scans, backend.Scans);
+    }
+
+    private sealed class SlowDebloatBackend : FakeBackend
+    {
+        public int Scans;
+        public override Task<List<DevicePackage>> ScanPackagesAsync(string serial, CancellationToken ct) { Interlocked.Increment(ref Scans); return base.ScanPackagesAsync(serial, ct); }
+        public override async Task<DebloatResult> DebloatAsync(string serial, IReadOnlyList<string> packages, bool restore, Action<int, int> progress, Action<string> log, CancellationToken ct)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return new(0, [], [], "");
+        }
     }
 
     [Fact]
@@ -481,9 +834,10 @@ public sealed class DebloatViewModelTests
     [Fact]
     public async Task UnpluggingDevice_ClearsStaleList()
     {
-        using var vm = await Scanned(Device());
-        vm.Device = null;
-        Assert.False(vm.DebloatScanned);
+        var backend = Device();
+        using var vm = await Scanned(backend);
+        backend.Push!([]);
+        await Until(() => !vm.DebloatScanned, "cihaz çıkarılınca liste temizlenir");
         Assert.Empty(vm.DebloatRows);
         Assert.False(vm.CanScan);
     }
@@ -507,6 +861,8 @@ public sealed class WindowSmokeTests
                 var backend = new FakeBackend
                 {
                     Windows = () => Task.Delay(400),
+                    Settings = new() { AutoCheckUpdates = true },
+                    Latest = () => Task.FromResult<ReleaseInfo?>(new(new Version(4, 3, 0), new Uri("https://github.com/umutlab/umtoptimizer/releases/tag/v4.3.0"))),
                     DeviceList = [new("R58M12", "device", "SM_A525F")],
                     Packages = [new("com.oem.bloat", false), new("com.oem.core", false), new("com.oem.gone", true)],
                     Uad = new()
@@ -524,10 +880,14 @@ public sealed class WindowSmokeTests
                     "SubtleFillColorSecondaryBrush", "AccentFillColorDefaultBrush", "AccentTextFillColorPrimaryBrush", "AccentButtonStyle",
                     "SystemFillColorSuccessBrush", "SystemFillColorCautionBrush", "SystemFillColorCriticalBrush", "SystemFillColorAttentionBrush",
                     "SystemFillColorSuccessBackgroundBrush", "SystemFillColorCautionBackgroundBrush", "SystemFillColorCriticalBackgroundBrush",
-                    "SystemFillColorAttentionBackgroundBrush", "SolidBackgroundFillColorBaseBrush", "SmokeFillColorDefaultBrush", "SurfaceStrokeColorDefaultBrush",
+                    "SystemFillColorAttentionBackgroundBrush", "TextFillColorTertiaryBrush", "SolidBackgroundFillColorBaseBrush", "SmokeFillColorDefaultBrush", "SurfaceStrokeColorDefaultBrush",
                 ];
                 Assert.DoesNotContain(keys, k => window.TryFindResource(k) is null);
                 var vm = Assert.IsType<MainViewModel>(window.DataContext);
+                PumpUntil(() => window.UpdateBanner.IsVisible, "güncelleme şeridi");
+                vm.DismissUpdateCommand.Execute(null);
+                Pump();
+                Assert.False(window.UpdateBanner.IsVisible);
                 for (var page = 0; page <= 4; page++) { vm.Page = page; Pump(); }
                 Assert.Equal(TaskbarItemProgressState.None, window.TaskbarItemInfo.ProgressState);
 
@@ -539,7 +899,7 @@ public sealed class WindowSmokeTests
                 Assert.Equal(TaskbarItemProgressState.Indeterminate, window.TaskbarItemInfo.ProgressState);
                 PumpUntil(() => vm.Notice is not null, "işlem bitti");
                 Assert.Equal(NoticeKind.Success, vm.Notice!.Kind);
-                Assert.Equal(["windows:Standard"], backend.Calls);
+                Assert.Equal(["windows:Standard"], backend.Calls.Where(c => c != "check"));
                 Assert.Contains("sahte günlük satırı", window.LogBox.Text);
                 Assert.Equal(TaskbarItemProgressState.None, window.TaskbarItemInfo.ProgressState);
                 Assert.True(vm.CanApplyWindows);

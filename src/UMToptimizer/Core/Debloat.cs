@@ -121,7 +121,11 @@ public static partial class Debloat
                 if (IsSuccess(restore, message)) { lock (done) done.Add(list[i]); log?.Invoke("✓ " + list[i]); }
                 else { lock (done) failed.Add(list[i]); log?.Invoke($"✗ {list[i]}  —  {(message.Length > 0 ? message : "yanıt yok")}"); }
                 progress?.Invoke(i + 1, list.Count);
-            }, ct);
+            }, ct, Android.ShortIdle);
+        }
+        catch (IdleTimeoutException e)
+        {
+            throw new UserException("Telefon yanıt vermeyi kesti; işlem yarıda kaldı. O ana kadar yapılanlar kayda geçti; paketleri yeniden tarayıp kalanları tekrar dene.", e);
         }
         finally
         {
@@ -136,7 +140,7 @@ public static partial class Debloat
             logPath = AppPaths.NewLog(restore ? "debloat-restore" : "debloat-remove");
             await File.WriteAllTextAsync(logPath,
                 $"İşlem: {(restore ? "geri getirme" : "kaldırma")}\nCihaz: {serial}\nBaşarılı: {done.Count}/{list.Count}\n\n" +
-                $"{string.Join('\n', done.Select(p => "OK: " + p))}\n{string.Join('\n', failed.Select(p => "FAILED: " + p))}\n\n--- ÇIKTI ---\n{result.Output}", ct);
+                $"{string.Join('\n', done.Select(p => "OK: " + p))}\n{string.Join('\n', failed.Select(p => "FAILED: " + p))}\n\n--- ÇIKTI ---\n{result.Output}", CancellationToken.None); // iptal edilse de günlük yazılır
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
 
@@ -156,11 +160,22 @@ public static partial class Debloat
             ? removed.Where(kv => IsSafePackage(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value)
             : new Dictionary<string, DateTimeOffset>();
 
-    private static void Record(string serial, List<string> packages, bool restore)
+    // Yalnızca içeriği gerçekten bozuk dosya kenara alınır; geçici olarak kilitli dosya (IOException) bozuk sayılmaz.
+    private static bool IsCorrupt(string file)
+    {
+        if (!File.Exists(file)) return false;
+        try { return JsonSerializer.Deserialize<DebloatHistory>(File.ReadAllText(file)) is not { Removed: not null }; }
+        catch (JsonException) { return true; }
+    }
+
+    internal static void Record(string serial, List<string> packages, bool restore)
     {
         if (packages.Count == 0) return;
         try
         {
+            // Bozuk geçmiş dosyası sessizce ezilmez: kaldırılan paketlerin tek kaydı olabilir, kenara alınır.
+            var file = HistoryFile(serial);
+            if (IsCorrupt(file)) File.Move(file, $"{file}.corrupt-{DateTime.Now:yyyyMMdd-HHmmss}", overwrite: true);
             var removed = new Dictionary<string, DateTimeOffset>(History(serial), StringComparer.Ordinal);
             foreach (var p in packages)
                 if (restore) removed.Remove(p); else removed[p] = DateTimeOffset.Now;

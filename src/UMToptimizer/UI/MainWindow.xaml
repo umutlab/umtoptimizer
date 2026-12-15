@@ -54,6 +54,23 @@
                                  IsChecked="{Binding Page, Converter={StaticResource Eq}, ConverterParameter=3}"/>
                 </StackPanel>
 
+                <StackPanel DockPanel.Dock="Bottom" Margin="10,12,0,0">
+                    <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" MinHeight="36" Padding="10,6"
+                            Command="{Binding CheckUpdatesCommand}" ToolTip="GitHub'da yeni sürüm olup olmadığına bakar"
+                            AutomationProperties.Name="{Binding UpdateButtonText}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE895;" Style="{StaticResource Glyph}" FontSize="14" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="{Binding UpdateButtonText}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <TextBlock Text="{Binding UpdateStatus}" Visibility="{Binding UpdateStatus, Converter={StaticResource Vis}}" Margin="2,6,0,0"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="12" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                    <DockPanel Margin="2,6,0,0">
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding VersionText}" VerticalAlignment="Center" Margin="8,0,4,0" Foreground="{DynamicResource TextFillColorTertiaryBrush}" FontSize="12"/>
+                        <CheckBox Content="Açılışta denetle" IsChecked="{Binding AutoCheckUpdates}" FontSize="12"
+                                  ToolTip="Uygulama açılırken GitHub'a tek bir istek gönderir; kişisel bilgi gönderilmez"/>
+                    </DockPanel>
+                </StackPanel>
                 <Border DockPanel.Dock="Bottom" Style="{StaticResource Card}" Padding="12" Margin="0" VerticalAlignment="Bottom">
                     <DockPanel>
                         <Ellipse Width="8" Height="8" Margin="0,6,10,0" VerticalAlignment="Top">
@@ -88,6 +105,28 @@
                     <RowDefinition/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
+
+                <StackPanel>
+                <Border x:Name="UpdateBanner" Margin="32,16,32,0" Padding="14,10" CornerRadius="8" BorderThickness="1"
+                        Background="{DynamicResource SystemFillColorAttentionBackgroundBrush}"
+                        BorderBrush="{DynamicResource AccentFillColorDefaultBrush}"
+                        Visibility="{Binding Update, Converter={StaticResource Vis}}"
+                        AutomationProperties.Name="Güncelleme bildirimi">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="&#xE711;" FontFamily="{StaticResource Icons}" MinWidth="32" MinHeight="32" Padding="0" Margin="8,0,0,0"
+                                VerticalAlignment="Center" ToolTip="Şimdilik gizle" AutomationProperties.Name="Güncelleme bildirimini gizle" Command="{Binding DismissUpdateCommand}"/>
+                        <Button DockPanel.Dock="Right" Content="Bu sürümü atla" MinHeight="32" Padding="14,4" Margin="8,0,0,0" VerticalAlignment="Center"
+                                ToolTip="Bu sürüm için açılışta bir daha haber verme" Command="{Binding SkipUpdateCommand}"/>
+                        <Button DockPanel.Dock="Right" Content="İndirme sayfasını aç" Style="{DynamicResource AccentButtonStyle}" MinHeight="32" Padding="16,4" Margin="12,0,0,0"
+                                VerticalAlignment="Center" ToolTip="GitHub sürüm sayfasını tarayıcıda açar" Command="{Binding OpenUpdateCommand}"/>
+                        <TextBlock Text="&#xE896;" Style="{StaticResource Glyph}" FontSize="18" Margin="0,0,12,0" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Yeni sürüm hazır" FontWeight="SemiBold" FontSize="14"/>
+                            <TextBlock Text="{Binding UpdateText}" Style="{StaticResource Body}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
 
                 <Border Margin="32,16,32,0" Padding="14,10" CornerRadius="8" BorderThickness="1"
                         BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
@@ -137,6 +176,7 @@
                                    AutomationProperties.LiveSetting="Assertive"/>
                     </DockPanel>
                 </Border>
+                </StackPanel>
 
                 <Grid Grid.Row="1">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Visibility="{Binding Page, Converter={StaticResource Eq}, ConverterParameter=0}">

@@ -44,7 +44,7 @@ public static class WindowsTweaks
             {
                 try
                 {
-                    using var doc = JsonDocument.Parse(File.ReadAllText(machine.FullName));
+                    using var doc = JsonDocument.Parse(Json.ReadSmallText(machine.FullName) ?? "null");
                     hadBitLocker = doc.RootElement.ValueKind == JsonValueKind.Object
                         && doc.RootElement.TryGetProperty("BitLockerWasOn", out var b) && b.ValueKind == JsonValueKind.True;
                 }
@@ -84,6 +84,7 @@ public static class WindowsTweaks
             Process p;
             try
             {
+                Proc.ScrubForElevation();
                 p = await Task.Run(() => Process.Start(psi), ct).ConfigureAwait(false) ?? throw new UserException("PowerShell başlatılamadı.");
             }
             catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)

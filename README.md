@@ -50,15 +50,15 @@
 
 | Dosya | Açıklama |
 |---|---|
-| `UMToptimizer-Setup-4.2.0.exe` | Kurulum sihirbazı. "Yalnızca benim için" seçilirse yönetici izni istemez. İsteğe bağlı olarak ADB'yi de indirir. |
-| `UMToptimizer-4.2.0-portable.exe` | Kurulum gerektirmeyen tek dosya. |
+| `UMToptimizer-Setup-4.3.0.exe` | Kurulum sihirbazı. "Yalnızca benim için" seçilirse yönetici izni istemez. İsteğe bağlı olarak ADB'yi de indirir. |
+| `UMToptimizer-4.3.0-portable.exe` | Kurulum gerektirmeyen tek dosya. |
 
 - **Gereksinim:** Windows 10 1809 veya üzeri, x64. .NET kurulu olması gerekmez (self-contained).
 - **SmartScreen:** Dosyalar imzalı değildir; "bilinmeyen yayımcı" uyarısında **Ek bilgi → Yine de çalıştır** seçin.
 - **Doğrulama:** Sürüm dosyaları bu depodaki kaynaktan GitHub Actions ile derlenir ([release.yml](.github/workflows/release.yml)). İndirdiğiniz dosyanın özetini sürüm notlarındaki SHA-256 değeriyle karşılaştırabilirsiniz:
 
   ```powershell
-  Get-FileHash .\UMToptimizer-4.2.0-portable.exe
+  Get-FileHash .\UMToptimizer-4.3.0-portable.exe
   ```
 
 ## Özellikler
@@ -98,16 +98,17 @@ Uzun süren adımlar süre sınırıyla çalışır: Recall kapatma en çok 5, O
 
 | Profil | Amaç | Komut |
 |---|---|---|
-| **Balanced** | Günlük kullanım: pil, uygulama ve performans dengesi | 1.439 |
-| **Extra Boost** | Yüksek performans | 197 |
-| **Hardware** | Donanım hızlandırma | 35 |
-| **Lite PS** | Hafif güç tasarrufu | 80 |
-| **Power Saving** | Güç tasarrufu | 126 |
-| **Qualcomm only** | Qualcomm işlemcili cihazlar | 11 |
-| **Vulkan** | Vulkan çizim yolu | 13 |
+| **Balanced** | Günlük kullanım: pil, uygulama ve performans dengesi | 700 |
+| **Extra Boost** | Yüksek performans | 141 |
+| **Hardware** | Donanım hızlandırma | 14 |
+| **Lite PS** | Hafif güç tasarrufu | 54 |
+| **Power Saving** | Güç tasarrufu | 93 |
+| **Qualcomm only** | Qualcomm işlemcili cihazlar | 7 |
+| **Vulkan** | Vulkan çizim yolu | 11 |
 | **Compile** | Uygulamaları önceden derleme (geri yüklemede kurulum hâline sıfırlanır) | 2 |
 
-- Bir profil tek bir ADB oturumunda çalışır.
+- Bir profil tek bir ADB oturumunda çalışır. Telefon belirli bir süre hiç yanıt vermezse (normal komutlarda 2 dakika, `pm compile` ile 90 dakika) işlem durdurulur ve uyarı gösterilir; arayüz "meşgul" kalmaz.
+- `setprop` ile yazılan ayarlar (`debug.*`) root olmadan **geçicidir**: telefon yeniden başlatılınca sıfırlanır. Uygulama yeniden başlatmayı önerirken bunu ayrıca belirtir.
 - Profillerdeki komutların **tamamı** yedeklenir ve geri alınabilir:
   - `settings`, `setprop`, `device_config`: uygulama öncesi değerleri okunup aynen geri yazılır.
   - `cmd power set-mode` (pil tasarrufu) ve `dumpsys deviceidle force-idle`: önceki durum okunur, geri yüklemede o duruma dönülür (`unforce` vb.).
@@ -185,6 +186,23 @@ Güvenlik açığı bildirmek için lütfen [Issues](https://github.com/umutlab/
 
 ## Sürüm geçmişi
 
+### 4.3.0
+
+Kararlılık ve güvenlik sürümü; güncelleme bildirimi eklendi. Ayrıntılı liste: [docs/release-notes/v4.3.0.md](docs/release-notes/v4.3.0.md).
+
+| Konu | Değişiklik |
+|---|---|
+| Android profilleri | Etkisi olmayan satırlar çıkarıldı: sistem özelliği adlarını (`persist.*`, `dalvik.vm.*`…) ayar veritabanına yazan 888 `settings put` satırı (Android bunları okumaz), root olmadan her cihazda reddedilen 3 `setprop persist.*` satırı ve 4 profilde geçen yazım hatalı `debug.sf.gpu_freq_indeks`. Aynı ayara art arda farklı değer yazan satırlardan yalnızca etkili olan (sonuncusu) bırakıldı. Wi-Fi ülke kodunu JP ve operatör kodunu 9999 yapan 9 satır kaldırıldı. Balanced 1.439 yerine 700 komut içerir. |
+| Eski yedekler | Profillerden çıkarılan ayarlar eski yedeklerde varsa geri yükleme bunları yine ilk değerine döndürür (`legacy_targets.txt`). |
+| Takılan cihaz | Bütün ADB komutlarında sessizlik süresi var; yanıt vermeyen telefon arayüzü süresiz meşgul bırakmaz. Geri yükleme her adımda ilerleme işareti basar. |
+| Yeniden başlatma | Android profilinden sonra çıkan yeniden başlatma sorusu, `setprop` ayarlarının sıfırlanacağını söyler. |
+| Pencere kapatma | İşlem sürerken pencere kapatılırsa önce sorulur; onaylanırsa işlem düzgünce iptal edilir. |
+| Dosyalar | Yedekler diske boşaltılarak ve benzersiz geçici dosyayla yazılır (elektrik kesintisinde boş yedek kalmaz). Bozuk Debloat geçmişi silinmez, `.corrupt-` adıyla kenara alınır. `errors.log` 1 MB'ta döner. |
+| Güncelleme bildirimi | Yeni sürüm çıktığında sayfanın üstünde bir şerit çıkar: "İndirme sayfasını aç", "Bu sürümü atla" ya da kapat. Kenar çubuğunda **Güncellemeleri denetle** düğmesi ve **Açılışta denetle** seçeneği var. Uygulama yalnızca GitHub'a tek bir istek gönderir (kişisel bilgi gönderilmez), hiçbir şey indirip çalıştırmaz; yalnızca projenin GitHub sürüm sayfası açılabilir. Bağlantı yarıda koparsa açılışta uyarı çıkmaz; elle denetimde kısa bir hata yazısı görünür. Açılış denetimi sürerken düğmeye basılırsa o denetimin sonucu gösterilir. |
+| Güvenlik | O&O ShutUp10++ yönetici olarak açılmadan önce çalıştığı klasör kilitlenir; aynı kullanıcıdaki bir zararlının klasöre DLL bırakıp yönetici hakkı kazanması engellendi. İmzalayan, Windows'un doğruladığı sertifika zincirinden okunur ve iptal edilmiş sertifikalar reddedilir. Zincirin kökü yalnızca yöneticinin değiştirebildiği makine sertifika deposunda olmalıdır: kullanıcının kendi kök deposuna eklenmiş sahte bir kökle imzalanan program çalıştırılmaz. Program, imzası denetlendiği anda kilitlenir; çalıştırılana kadar klasörü başka bir klasörle değiştirilemez. Uygulama yönetici olarak açılmışsa yalnızca Google imzalı `adb.exe` kullanılır. Yönetici olarak çalışan DISM ve Disk Temizleme, kullanıcının `%TEMP%` klasörü yerine korumalı bir geçici klasör kullanır. Yönetici olarak başlatılan süreçlere kod yükletebilen ortam değişkenleri (`COR_*`, `DOTNET_*`, PowerShell modül yolu) aktarılmaz. Durmadan çıktı veren bir cihaz/süreç durdurulur; ProgramData'daki yedek dosyaları boyut sınırıyla okunur. |
+| Android / Debloat | İkinci telefon takılınca ya da ADB bir anlığına yanıt vermeyince taranmış paket listesi ve seçimler artık silinmiyor. Güvenlik düzeyi değiştirilince gizlenen seçimler bırakılır (görünmeyen riskli paketler kaldırılmaz). İptal edilen kaldırmadan sonra uzun tarama başlamaz. adb'nin "server version doesn't match" uyarısı listede sahte cihaz olarak görünmez. Çok uzun çıktıda bitiş işaretleri kaybolmaz. Seri numarası `NUL`, `CON`, `COM1` gibi Windows aygıt adı olan bir cihazın yedeği de yazılabilir. Betik `backup.json` dosyasını yazarken uygulama bir anlığına "yedek yok" göstermez. |
+| Derleme hattı | Inno Setup 6.7.1'e sabitlendi. Dependabot ve CodeQL eklendi. Derleme hattına uçtan uca test eklendi: Windows profilleri GitHub'ın Windows makinesinde gerçekten uygulanıp geri yüklenir ve tablodaki her değerin ilk hâline döndüğü denetlenir. |
+
 ### 4.2.0
 
 Windows profilleri WinUtil ön ayarlarına göre yeniden kuruldu, her değişiklik geri alınabilir oldu, O&O ShutUp10++ düğmesi eklendi ve tam güvenlik / sessiz hata denetimi yapıldı. Ayrıntılı liste: [docs/release-notes/v4.2.0.md](docs/release-notes/v4.2.0.md).
@@ -260,7 +278,7 @@ Sürüm 4'te ayrıca yönetici betiğinin kullanıcı klasörlerinde dosya silme
 - **Debloat** yalnızca tek bir telefonda (OPPO/ColorOS) elle denendi. Geri getirme Android 8 ve üzerini gerektirir.
 - **Güvensiz** düzeydeki bir paketi kaldırmak telefonu açılmaz hâle getirebilir; bu durumda geri getirme yapılamaz.
 - **Paket açıklamaları İngilizcedir** ve topluluk listesinden gelir; eksik ya da hatalı olabilir.
-- **Windows profillerinin** tam yönetici çalışması gerçek sistemde baştan sona denenmedi; yedek/uygula/geri yükle mantığı test anahtarlarıyla doğrulandı.
+- **Windows profillerinin** tam yönetici çalışması ev kullanıcısının Windows 10/11 kurulumunda baştan sona denenmedi. Yedek/uygula/geri yükle mantığı test anahtarlarıyla doğrulanır; ayrıca derleme hattındaki uçtan uca test (`WindowsE2E.Tests.ps1`) profilleri GitHub'ın Windows Server makinesinde uygulayıp geri yükler.
 - **Kurulum sihirbazı** derleniyor ancak kurulup elle denenmedi; taşınabilir exe denendi.
 - Çalışan bir **Windows** profili arayüzden iptal edilemez (yükseltilmiş süreç yükseltilmemiş uygulamadan durdurulamaz).
 
@@ -268,12 +286,9 @@ Sürüm 4'te ayrıca yönetici betiğinin kullanıcı klasörlerinde dosya silme
 
 | Öncelik | İyileştirme |
 |---|---|
-| Yüksek | İşlem sürerken pencerenin kapatılmasını engelle (Android/Debloat oturumu yarıda kalmasın). |
-| Yüksek | Debloat iptal edildikten sonraki yeniden taramaya süre sınırı ekle; kablo çekilmişse arayüz "meşgul" kalmasın. |
-| Orta | Derleme hattında Inno Setup sürümünü sabitle; sürüm dosyalarını imzala. |
+| Orta | Sürüm dosyalarını imzala (ör. SignPath açık kaynak programı). |
 | Orta | Cihaz listesi güncellemelerini sıraya koy; eski liste yenisinin üzerine yazmasın. |
 | Orta | Kaldırılan uygulamaları tüm kullanıcılar için yeniden hazırla (şu an yalnızca geri yüklemeyi yapan kullanıcıya kurulur). |
-| Düşük | Android listelerindeki yazım hatalı ve çelişen komutları temizle; `errors.log` için boyut sınırı ekle. |
 
 ## Geliştirme
 
@@ -285,7 +300,7 @@ winget install Microsoft.DotNet.SDK.10 JRSoftware.InnoSetup
 .\build.ps1 -NoSetup
 ```
 
-- `.\build.ps1`: test → publish → `dist\UMToptimizer-Setup-4.2.0.exe` + `.sha256`
+- `.\build.ps1`: test → publish → `dist\UMToptimizer-Setup-4.3.0.exe` + `.sha256`
 - `.\build.ps1 -NoSetup`: Inno Setup olmadan test → `publish\UMToptimizer.exe`
 - `v1.2.3` biçiminde bir etiket gönderildiğinde GitHub Actions test eder, derler ve sürümü otomatik yayımlar.
 
@@ -300,6 +315,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\WindowsScript.Tests.ps
 |---|---|
 | `CoreTests.cs` | Profil yükleme, `adb devices` ayrıştırma, seri ve paket adı doğrulama, geri alınabilir komut tanıma, ayar çıktısı ayrıştırma, enjeksiyon reddi, bozuk yedek dosyaları, komut satırı, geçici dosya temizliği (junction dahil), betik özeti sabitlemesi, Debloat listesi ve geçmişi |
 | `ViewModelTests.cs` | Hata ve uyarı gösterimi, UAC reddi, onay akışı, cihaz yokken düğme durumu, toplu günlük güncellemesi, iptal, geri yükleme koşulları, gerçek pencereyle uçtan uca "Profili uygula" akışı, Debloat süzme/seçim/kaldır/geri getir |
+| `WindowsE2E.Tests.ps1` | **Yalnızca CI'da** (sistemi gerçekten değiştirir): Standart ve Agresif profili uygular, geri yükler, tablodaki her kayıt defteri değerini ve hizmeti ilk hâliyle karşılaştırır |
 | `WindowsScript.Tests.ps1` | Betiği gerçek sisteme dokunmadan, test anahtarı ve geçici klasörle çalıştırır: yedek → uygula → geri yükle, kurcalanmış yedek, hosts filtresi, günlük yolu, HKCU yönlendirmesi, bağlantı güvenliği, izin sıfırlama, atomik yedek, sahiplik denetimi, süre sınırları |
 
 ### Mimari

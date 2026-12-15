@@ -66,7 +66,7 @@ public static class Profiles
 
         new("balanced", Platform.Android, "Balanced", "Günlük kullanım",
             "Pil, uygulama ve performans davranışını dengelemeyi hedefler; Android çalışma zamanı, bellek, ağ, güç ve üretici ayarlarına dokunur.",
-            "Wi-Fi ülke kodunu JP, operatör kodlarını 9999 yapmaya çalışan satırlar içerir; bölgeye özgü ağ davranışı değişebilir.", "Balanced.bat"),
+            "Üretici ve ağ ayarlarına geniş ölçüde dokunur; bazı cihazlarda bildirim ya da arka plan davranışı değişebilir. setprop ile yazılan ayarlar yeniden başlatmada sıfırlanır.", "Balanced.bat"),
         new("extra-boost", Platform.Android, "Extra Boost", "Yüksek performans",
             "CPU/GPU, çizim ve ekran yenileme davranışını yükseltmeyi hedefleyen geniş profil.",
             "120 Hz ve frekans değerlerini zorlar; daha fazla pil tüketimi ve ısınma yapabilir.", "Extra_Boost.bat"),

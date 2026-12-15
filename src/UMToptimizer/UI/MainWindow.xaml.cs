@@ -28,6 +28,7 @@ public partial class MainWindow : Window
         _timer.Tick += (_, _) => _vm.Tick();
 
         Loaded += (_, _) => { NavHome.Focus(); _vm.Start(); };
+        Closing += (_, e) => { if (!_vm.TryClose(() => Dispatcher.BeginInvoke(Close))) e.Cancel = true; };
         Closed += (_, _) => { _timer.Stop(); _vm.Dispose(); };
     }
 
@@ -54,6 +55,7 @@ public partial class MainWindow : Window
 
     private void AppendLog(string chunk)
     {
+        if (chunk.Length > MaxLogChars / 2) chunk = "…\n" + chunk[^(MaxLogChars / 2)..];
         if (_logLength + chunk.Length > MaxLogChars)
         {
             var text = LogBox.Text;

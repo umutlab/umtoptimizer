@@ -38,7 +38,17 @@ public class Backend
     public virtual Task InstallAdbAsync(IProgress<double> progress, CancellationToken ct) => Adb.InstallAsync(progress, ct);
     public virtual Task RunShutUp10Async(IProgress<double> progress, Action<string> log, CancellationToken ct) => ShutUp10.RunAsync(progress, log, ct);
     public virtual void SaveAdbPath(string file) => Adb.SavePath(file);
-    public virtual void OpenFolder(string path) => Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { path } })?.Dispose();
+    public virtual void OpenFolder(string path) => Process.Start(new ProcessStartInfo(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")) { ArgumentList = { path } })?.Dispose();
+    public virtual AppSettings LoadSettings() => AppSettings.Load(AppPaths.Settings);
+    public virtual void SaveSettings(AppSettings settings) => AppSettings.Save(AppPaths.Settings, settings);
+    public virtual Version AppVersion => Updates.Current;
+    public virtual Task<ReleaseInfo?> LatestReleaseAsync(CancellationToken ct) => Updates.LatestAsync(ct: ct);
+    /// <summary>Yalnızca <see cref="Updates.IsProjectReleasePage"/> denetiminden geçmiş GitHub sürüm sayfalarını açar.</summary>
+    public virtual void OpenPage(Uri page)
+    {
+        if (!Updates.IsProjectReleasePage(page)) throw new UserException("Bu adres açılmadı: proje sürüm sayfası değil.");
+        Process.Start(new ProcessStartInfo(page.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+    }
 }
 
 public sealed partial class MainViewModel : Observable, IDisposable
@@ -81,6 +91,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         DebloatCommand = new(() => Safe(DebloatActAsync));
         SelectVisibleCommand = new(SelectVisible);
         ClearSelectionCommand = new(ClearSelection);
+        InitUpdates();
         _debloatLevel = DebloatLevels[0];
         UpdateState();
     }
@@ -180,9 +191,14 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public event Action<string>? LogAppended;
     public event Action? LogCleared;
 
+    private bool _started;
+
     public void Start()
     {
+        if (_started) return;
+        _started = true;
         _ = ReloadAsync();
+        StartUpdateCheck();
         _ = Task.Run(async () =>
         {
             try
@@ -197,6 +213,32 @@ public sealed partial class MainViewModel : Observable, IDisposable
             catch (Exception e) { CrashLog.Write("WatchDevices", e); }
         });
     }
+
+    private bool _closeApproved;
+
+    /// <summary>
+    /// Pencere kapanmadan önce çağrılır. İşlem sürüyorsa önce sorar ve false döner (kapanma ertelenir);
+    /// onaylanırsa işlemi iptal eder, bitmesini kısa süre bekler ve <paramref name="close"/> ile pencereyi kapatır.
+    /// </summary>
+    public bool TryClose(Action close)
+    {
+        if (_closeApproved || !IsBusy || _life.IsCancellationRequested) return true;
+        Safe(async () =>
+        {
+            var text = _closeWarning ?? (CanCancel ? "Çalışan işlem yarıda kesilecek." : "Çalışan işlem yarıda kalabilir.");
+            if (!await ConfirmAsync("Uygulama kapatılsın mı?", text, "Kapat")) return;
+            _closeApproved = true;
+            if (CanCancel)
+            {
+                try { _op?.Cancel(); } catch (ObjectDisposedException) { }
+                var clock = Stopwatch.StartNew();
+                while (IsBusy && clock.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(50);
+            }
+            close();
+        });
+        return false;
+    }
+
 
     public void Dispose()
     {
@@ -219,7 +261,16 @@ public sealed partial class MainViewModel : Observable, IDisposable
         if (progress >= 0) { ProgressIndeterminate = false; Progress = Math.Clamp(progress, 0, 1); }
     }
 
-    private void Log(string line) { lock (_pendingLog) _pendingLog.Append(line).Append('\n'); }
+    // Ekrandaki günlük zaten kırpılır; iki ekran yenilemesi arasında biriken metin de sınırlıdır (taşkın çıktıya karşı).
+    private const int MaxPendingLogChars = 1024 * 1024;
+    private void Log(string line)
+    {
+        lock (_pendingLog)
+        {
+            if (_pendingLog.Length > MaxPendingLogChars) _pendingLog.Remove(0, _pendingLog.Length / 2).Insert(0, "…\n");
+            _pendingLog.Append(line).Append('\n');
+        }
+    }
     private void ReportProgress(double value) { lock (_pendingLog) _pendingProgress = value; }
 
     private void Post(Action action)
@@ -312,7 +363,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         {
             await _backend.RunWindowsAsync(p.Source, options, Log, ct);
             return new(NoticeKind.Success, "Profil uygulandı. Bazı ayarların etkili olması için Windows'u yeniden başlat.");
-        });
+        }, WindowsCloseWarning);
     }
 
     private async Task ApplyAndroidAsync()
@@ -327,8 +378,11 @@ public sealed partial class MainViewModel : Observable, IDisposable
             return r.Failed.Count == 0
                 ? new(NoticeKind.Success, $"{r.Total:N0} komutun tamamı uygulandı; {r.Undoable:N0} ayar yedeklendi.")
                 : new(NoticeKind.Success, $"{done:N0}/{r.Total:N0} komut uygulandı; {r.Undoable:N0} ayar yedeklendi. {r.Failed.Count:N0} komutu bu cihaz desteklemiyor, bu normaldir.");
-        });
-        if (ok && await ConfirmAsync("Cihaz yeniden başlatılsın mı?", "Bazı ayarlar ancak yeniden başlatmadan sonra etkili olur.", "Yeniden başlat"))
+        }, AndroidCloseWarning);
+        var temporary = p.Commands.Count(c => c.StartsWith("setprop ", StringComparison.Ordinal));
+        if (ok && await ConfirmAsync("Cihaz yeniden başlatılsın mı?", "Bazı ayarlar ancak yeniden başlatmadan sonra etkili olur." + (temporary == 0 ? "" :
+                $"\n\nDikkat: bu profildeki {temporary:N0} geçici ayar (setprop) yeniden başlatmada sıfırlanır. Onları korumak istiyorsan yeniden başlatma ya da başlattıktan sonra profili tekrar uygula."),
+                "Yeniden başlat"))
             await RunRebootAsync(d);
     }
 
@@ -354,7 +408,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         {
             await _backend.RunWindowsAsync("Restore", new(false, false, bitLocker), Log, ct);
             return new(NoticeKind.Success, "Geri yükleme tamamlandı. Windows'u yeniden başlat.");
-        });
+        }, WindowsCloseWarning);
     }
 
     private async Task RestoreAndroidAsync()
@@ -367,7 +421,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
             return failed == 0
                 ? new(NoticeKind.Success, "Geri yükleme tamamlandı. Cihazı yeniden başlatman önerilir.")
                 : new(NoticeKind.Warning, $"{failed:N0} ayar geri yüklenemedi; yedekte duruyorlar, tekrar deneyebilirsin.");
-        });
+        }, "Geri yükleme yarıda kesilecek. Yedek korunur; daha sonra tekrar deneyebilirsin.");
     }
 
     private Task InstallAdbAsync() => RunAsync("ADB indiriliyor (Google Platform Tools)", cancellable: true, async ct =>
@@ -409,32 +463,43 @@ public sealed partial class MainViewModel : Observable, IDisposable
         await ReloadAsync();
     });
 
-    private async Task<bool> RunAsync(string title, bool cancellable, Func<CancellationToken, Task<Notice>> work)
+    private const string AndroidCloseWarning = "Telefondaki işlem yarıda kesilecek. O ana kadar yapılan değişikliklerin yedeği durur; Geri yükleme'den dönebilirsin.";
+    private const string WindowsCloseWarning = "Windows profili yönetici olarak arka planda çalışmayı sürdürür; sonucu günlük klasöründe görebilirsin.";
+
+    /// <summary>İşlem sürerken pencere kapatılırsa gösterilecek, o işleme özgü uyarı.</summary>
+    private string? _closeWarning;
+
+    private async Task<bool> RunAsync(string title, bool cancellable, Func<CancellationToken, Task<Notice>> work, string? closeWarning = null)
     {
         if (IsBusy || _life.IsCancellationRequested) return false;
+        _closeWarning = closeWarning;
         using var op = CancellationTokenSource.CreateLinkedTokenSource(_life.Token);
         _op = op;
         IsBusy = true;
         CanCancel = cancellable;
-        ActivityVisible = true;
-        ActivityTitle = title;
-        Progress = 0;
-        ProgressIndeterminate = true;
-        Notice = null;
-        LogCleared?.Invoke();
-        UpdateState();
 
         Notice result;
         var ok = false;
         try
         {
+            // Hazırlık da try içinde: görünümdeki bir hata uygulamayı kalıcı olarak "meşgul" bırakmasın.
+            ActivityVisible = true;
+            ActivityTitle = title;
+            Progress = 0;
+            ProgressIndeterminate = true;
+            Notice = null;
+            LogCleared?.Invoke();
+            UpdateState();
             result = await Task.Run(() => work(op.Token), op.Token);
             ok = true;
             ActivityTitle = title + " · tamamlandı";
         }
         catch (OperationCanceledException e)
         {
-            result = new(NoticeKind.Info, op.IsCancellationRequested ? "İşlem iptal edildi. O ana kadar yapılan değişiklikler yedekli." : e.Message);
+            // Yalnızca sistemi değiştiren işlemler (kapatma uyarısı verenler) yedek alır; tarama/indirme gibi işlemler için
+            // "değişiklikler yedekli" demek yanıltıcı olur.
+            result = new(NoticeKind.Info, !op.IsCancellationRequested ? e.Message
+                : _closeWarning is null ? "İşlem iptal edildi." : "İşlem iptal edildi. O ana kadar yapılan değişiklikler yedekli.");
             ActivityTitle = title + " · iptal edildi";
         }
         catch (UserException e)
@@ -452,6 +517,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         finally
         {
             _op = null;
+            _closeWarning = null;
             IsBusy = false;
             CanCancel = false;
             ProgressIndeterminate = false;

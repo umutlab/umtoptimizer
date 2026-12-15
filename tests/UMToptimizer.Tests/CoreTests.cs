@@ -28,7 +28,7 @@ public sealed class ProfileTests
     }
 
     [Fact]
-    public void Balanced_DuplicatesRemoved() => Assert.Equal(1439, Profiles.Find(Platform.Android, "balanced")!.Commands.Count);
+    public void Balanced_DuplicatesRemoved() => Assert.Equal(700, Profiles.Find(Platform.Android, "balanced")!.Commands.Count);
 
     [Theory]
     [InlineData("adb shell settings put global x 1", "settings put global x 1")]
@@ -63,6 +63,42 @@ public sealed class ProfileTests
             .ToList();
         Assert.True(bad.Count == 0, "Geri yazılamayacak hedefler:\n" + string.Join('\n', bad));
     }
+
+    private static IEnumerable<(string Profile, string Command, Setting Target)> AndroidTargets() =>
+        Profiles.For(Platform.Android).SelectMany(p => p.Commands.Select(c => (p.Id, c, Android.Target(c)))).Where(x => x.Item3 is not null).Select(x => (x.Id, x.c, x.Item3!));
+
+    // "settings put global persist.x 1" sistem özelliğini değiştirmez; ayar veritabanına okunmayan bir anahtar ekler.
+    [Fact]
+    public void AndroidProfiles_HaveNoPlaceboSettingsKeys()
+    {
+        var placebo = AndroidTargets().Where(x => x.Target.Kind == "settings" && x.Target.Key.Contains('.')).Select(x => $"{x.Profile}: {x.Command}").ToList();
+        Assert.True(placebo.Count == 0, $"{placebo.Count} etkisiz komut:\n" + string.Join('\n', placebo.Take(20)));
+    }
+
+    // Root olmadan kabuk kullanıcısı persist.* özelliklerini yazamaz; satır her cihazda başarısız olur.
+    [Fact]
+    public void AndroidProfiles_DoNotSetPersistentPropsThatNeedRoot()
+    {
+        var bad = AndroidTargets().Where(x => x.Target.Kind == "prop" && (x.Target.Key.StartsWith("persist.", StringComparison.Ordinal) || x.Target.Key.StartsWith("ro.", StringComparison.Ordinal))).Select(x => $"{x.Profile}: {x.Command}").ToList();
+        Assert.True(bad.Count == 0, string.Join('\n', bad));
+    }
+
+    [Fact]
+    public void AndroidProfiles_WriteEachTargetOnlyOnce()
+    {
+        var dup = AndroidTargets().Where(x => x.Target.Kind is "settings" or "prop" or "config")
+            .GroupBy(x => (x.Profile, x.Target.Id)).Where(g => g.Count() > 1).Select(g => $"{g.Key.Profile}: {string.Join(" | ", g.Select(x => x.Command))}").ToList();
+        Assert.True(dup.Count == 0, "Aynı hedefe birden çok değer:\n" + string.Join('\n', dup));
+    }
+
+    [Fact]
+    public void AndroidProfiles_DoNotTouchWifiCountryOrCarrierCodes() =>
+        Assert.DoesNotContain(Profiles.For(Platform.Android).SelectMany(p => p.Commands),
+            c => c.Contains("country", StringComparison.OrdinalIgnoreCase) || c.Contains("_mcc", StringComparison.Ordinal) || c.Contains("_mnc", StringComparison.Ordinal));
+
+    [Fact]
+    public void AndroidProfiles_HaveNoMisspelledProps() =>
+        Assert.DoesNotContain(Profiles.For(Platform.Android).SelectMany(p => p.Commands), c => c.Contains("indeks", StringComparison.Ordinal));
 
     [Fact]
     public void WindowsProfiles_MapToScriptModes() =>
@@ -203,6 +239,33 @@ public sealed class AdbParsingTests
 
     [Fact]
     public void Parse_RejectsUnsafeSerial() => Assert.Null(AdbDevice.Parse("--help device"));
+
+    [Theory]
+    [InlineData("adb server version (40) doesn't match this client (41); killing...")]
+    [InlineData("adb: failed to check server version: protocol fault")]
+    [InlineData("cannot connect to daemon")]
+    public void Parse_IgnoresAdbStatusMessages(string line) => Assert.Null(AdbDevice.Parse(line));
+
+    [Fact]
+    public void ElevatedApp_UsesOnlyGoogleSignedAdb()
+    {
+        var dir = Directory.CreateTempSubdirectory("umt-adb-").FullName;
+        try
+        {
+            var planted = Path.Combine(dir, "adb.exe");
+            File.WriteAllBytes(planted, [0x4D, 0x5A, 0, 0]);
+            Assert.True(Adb.Acceptable(planted, elevated: false));
+            Assert.False(Adb.Acceptable(planted, elevated: true));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Theory]
+    [InlineData("R58M12 device", "device")]
+    [InlineData("R58M12\tunauthorized", "unauthorized")]
+    [InlineData("emulator-5554 offline", "offline")]
+    [InlineData("R58M12 no permissions (user in plugdev group)", "no")]
+    public void Parse_AcceptsRealDeviceStates(string line, string state) => Assert.Equal(state, AdbDevice.Parse(line)?.State);
 
     [Theory]
     [InlineData("settings put global foo 1", "settings|global|foo")]
@@ -364,6 +427,28 @@ public sealed class RestoreCommandTests
         Assert.Equal(["settings put global a '1'", "dumpsys deviceidle unforce", "pm compile --reset -a", null], plan.Select(p => p.Cmd));
     }
 
+    // 4.2.0 ve öncesinde profillerde olan, sonra çıkarılan hedefler: eski yedekler bunları hâlâ geri alabilmeli.
+    [Theory]
+    [InlineData("settings", "global", "persist.sys.dalvik.multithread")]
+    [InlineData("settings", "global", "wifi_country_code")]
+    [InlineData("prop", "", "debug.sf.gpu_freq_indeks")]
+    public void RestorePlan_StillRestoresTargetsRemovedFromProfiles(string kind, string ns, string key)
+    {
+        var plan = Android.RestorePlan([new Setting(kind, ns, key, null)]);
+        Assert.NotNull(Assert.Single(plan).Cmd);
+    }
+
+    [Fact]
+    public void LegacyTargets_AreAllWellFormedAndRestorable()
+    {
+        using var stream = typeof(Android).Assembly.GetManifestResourceStream("legacy_targets.txt")!;
+        var ids = new StreamReader(stream).ReadToEnd().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        Assert.True(ids.Length > 700);
+        var bad = ids.Where(id => id.Split('|') is not [var kind, var ns, var key]
+            || Android.RestorePlan([new Setting(kind, ns, key, "1")]).Single().Cmd is null).ToList();
+        Assert.True(bad.Count == 0, string.Join('\n', bad));
+    }
+
     [Fact]
     public void RestorePlan_RefusesKeysNoProfileEverChanged()
     {
@@ -382,8 +467,159 @@ public sealed class RestoreCommandTests
     }
 }
 
+public sealed class ProcTests
+{
+    private static string Cmd => Path.Combine(Environment.SystemDirectory, "cmd.exe");
+
+    [Fact]
+    public async Task IdleTimeout_StopsAProcessThatPrintsNothing()
+    {
+        var watch = Stopwatch.StartNew();
+        var e = await Assert.ThrowsAsync<IdleTimeoutException>(() =>
+            Proc.RunAsync(Cmd, ["/c", "ping -n 30 127.0.0.1 >nul"], idleTimeout: TimeSpan.FromSeconds(1)));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(15), watch.Elapsed.ToString());
+        Assert.Contains("yanıt vermedi", e.Message);
+    }
+
+    private static string BigFile(long chars, string last)
+    {
+        var file = Path.Combine(Directory.CreateTempSubdirectory("umt-big-").FullName, "cikti.txt");
+        var line = new string('x', 1000);
+        using (var w = new StreamWriter(file))
+        {
+            for (long n = 0; n < chars; n += line.Length + 2) w.WriteLine(line);
+            w.WriteLine(last);
+        }
+        return file;
+    }
+
+    [Fact]
+    public async Task OutputCap_StillDeliversEveryLine_SoEndMarkersAreNotLost()
+    {
+        var file = BigFile(Proc.MaxOutputChars + 512 * 1024, "@@isaret:END");
+        try
+        {
+            string? lastSeen = null;
+            var r = await Proc.RunAsync(Cmd, ["/c", "type", file], onLine: l => lastSeen = l);
+            Assert.Equal("@@isaret:END", lastSeen);
+            Assert.True(r.Output.Length <= Proc.MaxOutputChars + Proc.MaxLineChars + 4, r.Output.Length.ToString());
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(file)!, true); }
+    }
+
+    [Fact]
+    public async Task EndlessOutput_IsStopped_InsteadOfRunningForever()
+    {
+        var file = BigFile(Proc.MaxStreamChars + 1024 * 1024, "son");
+        try
+        {
+            var e = await Assert.ThrowsAsync<UserException>(() => Proc.RunAsync(Cmd, ["/c", "type", file], onLine: _ => { }));
+            Assert.Contains("çok fazla çıktı", e.Message);
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(file)!, true); }
+    }
+
+    [Fact]
+    public async Task IdleTimeout_AlsoStopsAProcessThatNeverReadsItsInput()
+    {
+        var watch = Stopwatch.StartNew();
+        await Assert.ThrowsAsync<IdleTimeoutException>(() =>
+            Proc.RunAsync(Cmd, ["/c", "ping -n 30 127.0.0.1 >nul"], stdin: new string('x', 4 * 1024 * 1024), idleTimeout: TimeSpan.FromSeconds(1)));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(15), watch.Elapsed.ToString());
+    }
+
+    [Fact]
+    public void ReadSmallText_WorksWhileAnotherProcessHasTheFileOpenForWriting()
+    {
+        var file = Path.Combine(Directory.CreateTempSubdirectory("umt-share-").FullName, "backup.json");
+        try
+        {
+            File.WriteAllText(file, "{}");
+            using var writer = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+            Assert.Equal("{}", Json.ReadSmallText(file));
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(file)!, true); }
+    }
+
+    [Theory]
+    [InlineData(45, "45 saniye")]
+    [InlineData(120, "2 dakika")]
+    [InlineData(5400, "90 dakika")]
+    public void IdleMessage_UsesReadableUnits(int seconds, string expected) =>
+        Assert.Contains(expected, Proc.IdleMessage("adb", TimeSpan.FromSeconds(seconds)));
+
+    [Fact]
+    public async Task IdleTimeout_IsResetByEveryOutputLine()
+    {
+        var r = await Proc.RunAsync(Cmd, ["/c", "for /l %i in (1,1,4) do @(echo satir %i & ping -n 2 127.0.0.1 >nul)"], idleTimeout: TimeSpan.FromSeconds(3));
+        Assert.Equal(0, r.ExitCode);
+        Assert.Contains("satir 4", r.Output);
+    }
+
+    [Fact]
+    public async Task CallerCancellation_IsStillReportedAsCancellation() =>
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Proc.RunAsync(Cmd, ["/c", "ping -n 30 127.0.0.1 >nul"], ct: new CancellationTokenSource(TimeSpan.FromSeconds(1)).Token, idleTimeout: TimeSpan.FromMinutes(1)));
+}
+
+public sealed class AdbTimeoutTests
+{
+    [Fact]
+    public void IdleLimit_IsShort_ForOrdinaryCommands() =>
+        Assert.Equal(Android.ShortIdle, Android.IdleLimit(["settings put global a 1", "setprop debug.x 1"]));
+
+    [Theory]
+    [InlineData("pm compile -a -f -m everything")]
+    [InlineData("pm compile --reset -a")]
+    [InlineData("pm bg-dexopt-job")]
+    public void IdleLimit_IsLong_ForSilentRecompile(string cmd) =>
+        Assert.Equal(Android.LongIdle, Android.IdleLimit(["settings put global a 1", cmd]));
+
+    [Fact]
+    public void RestoreScript_PrintsAMarkerForEveryItem_SoSilenceMeansAHang()
+    {
+        var script = Android.RestoreScript(["settings put global a 1", "settings put global b 2"], "@@m");
+        Assert.Contains("echo @@m:0", script);
+        Assert.Contains("echo @@m:1", script);
+        Assert.Contains("|| echo @@m:F1", script);
+        Assert.EndsWith("echo @@m:END\nexit\n", script);
+    }
+}
+
+// errors.log paylaşılır: döndürme testi ile günlüğü okuyan arayüz testleri aynı anda çalışmasın.
+[Collection("CrashLog")]
 public sealed class StorageTests
 {
+    [Fact]
+    public void Json_Write_ToleratesConcurrentWritersOfTheSameFile()
+    {
+        var file = Path.Combine(AppPaths.Root, "paralel.json");
+        Parallel.For(0, 40, i => Json.Write(file, new DebloatHistory { Serial = "S" + i }));
+        Assert.StartsWith("S", Json.Read<DebloatHistory>(file)!.Serial);
+        Assert.DoesNotContain(Directory.EnumerateFiles(AppPaths.Root), f => Path.GetFileName(f).StartsWith("paralel.json.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void CrashLog_RotatesWhenTooLarge()
+    {
+        File.WriteAllText(CrashLog.File, new string('x', (int)CrashLog.MaxBytes + 10));
+        CrashLog.Write("Test", new InvalidOperationException("yeni"));
+        Assert.True(new FileInfo(CrashLog.File).Length < CrashLog.MaxBytes);
+        Assert.Contains("yeni", File.ReadAllText(CrashLog.File));
+        Assert.True(File.Exists(CrashLog.File + ".1"));
+    }
+
+    [Fact]
+    public void DebloatHistory_CorruptFile_IsKeptAside_NotOverwritten()
+    {
+        const string serial = "BOZUKGECMIS1";
+        var file = Debloat.HistoryFile(serial);
+        File.WriteAllText(file, "{ yarım");
+        Debloat.Record(serial, ["com.ornek.app"], restore: false);
+        Assert.Contains(Directory.EnumerateFiles(AppPaths.Debloat), f => Path.GetFileName(f).StartsWith(Path.GetFileName(file) + ".corrupt-", StringComparison.Ordinal));
+        Assert.True(Debloat.History(serial).ContainsKey("com.ornek.app"));
+    }
+
     [Fact]
     public void Json_Read_ReturnsDefault_ForMissingOrCorruptFile()
     {
@@ -453,6 +689,19 @@ public sealed class SnapshotSafetyTests
         Assert.NotEqual(a, b);
         Assert.StartsWith(AppPaths.Snapshots, a);
         Assert.DoesNotContain(':', Path.GetFileName(a));
+    }
+
+    [Theory]
+    [InlineData("NUL")]
+    [InlineData("con")]
+    [InlineData("COM1")]
+    [InlineData("Lpt9")]
+    [InlineData("AUX")]
+    public void SnapshotFile_AvoidsWindowsDeviceNames(string serial)
+    {
+        var name = Path.GetFileNameWithoutExtension(Android.SnapshotFile(serial));
+        Assert.NotEqual(serial, name, StringComparer.OrdinalIgnoreCase);
+        Assert.StartsWith(serial, name);
     }
 
     [Fact]
@@ -634,6 +883,25 @@ public sealed class WindowsScriptTests
 public sealed class WindowsRestoreTests
 {
     [Fact]
+    public void OversizedBackupFile_IsNotLoadedIntoMemory()
+    {
+        var dir = Directory.CreateTempSubdirectory("umt-winbak-").FullName;
+        try
+        {
+            var backup = Path.Combine(dir, "backup.json");
+            var padding = new string(' ', (int)Json.MaxSmallFileBytes);
+            File.WriteAllText(backup, "{\"RemovedApps\":[\"Microsoft.WindowsCalculator\"],\"BitLockerWasOn\":true}" + padding);
+            Assert.Empty(AppReinstall.ReadRemoved(backup));
+            Assert.False(WindowsTweaks.ReadBackupInfo(dir, "")!.HadBitLocker);
+
+            File.WriteAllText(backup, "{\"RemovedApps\":[\"Microsoft.WindowsCalculator\"],\"BitLockerWasOn\":true}");
+            Assert.Equal(["Microsoft.WindowsCalculator"], AppReinstall.ReadRemoved(backup));
+            Assert.True(WindowsTweaks.ReadBackupInfo(dir, "")!.HadBitLocker);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
     public void ReadBackupInfo_FindsPerUserBackup_WhenMachineBackupIsMissing()
     {
         var dir = Directory.CreateTempSubdirectory("umt-winbak-").FullName;
@@ -713,6 +981,26 @@ public sealed class WindowsRestoreTests
     }
 }
 
+public sealed class ElevationEnvironmentTests
+{
+    [Fact]
+    public void ScrubForElevation_RemovesVariablesThatCanInjectCodeIntoTheElevatedProcess()
+    {
+        string[] risky = ["COR_ENABLE_PROFILING", "COR_PROFILER_PATH", "CORECLR_PROFILER", "COMPlus_EnableDiagnostics", "DOTNET_STARTUP_HOOKS",
+                          "PSModulePath", "PSExecutionPolicyPreference", "__PSLockdownPolicy"];
+        var saved = risky.ToDictionary(n => n, Environment.GetEnvironmentVariable);
+        try
+        {
+            foreach (var n in risky) Environment.SetEnvironmentVariable(n, @"C:\kotu\yol");
+            var path = Environment.GetEnvironmentVariable("PATH");
+            Proc.ScrubForElevation();
+            Assert.All(risky, n => Assert.Null(Environment.GetEnvironmentVariable(n)));
+            Assert.Equal(path, Environment.GetEnvironmentVariable("PATH"));
+        }
+        finally { foreach (var (n, v) in saved) Environment.SetEnvironmentVariable(n, v); }
+    }
+}
+
 public sealed class AuthenticodeTests
 {
     private static readonly string DotnetExe = Environment.ProcessPath is { } p && Path.GetFileName(p).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase)
@@ -746,6 +1034,88 @@ public sealed class AuthenticodeTests
             Assert.False(Authenticode.IsSignedBy(Path.Combine(dir, "yok.exe"), ".NET"));
         }
         finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void ShutUp10_RunFolder_IsSealedAgainstDllPlanting_AndStillCleanable()
+    {
+        var tools = Directory.CreateTempSubdirectory("umt-run-").FullName;
+        try
+        {
+            var exe = Path.Combine(tools, "OOSU10.exe");
+            File.Copy(DotnetExe, exe);
+            string copy, runDir;
+            using (var locked = ShutUp10.PrepareRunCopy(exe, tools, ".NET"))
+            {
+                copy = locked.Name;
+                runDir = Path.GetDirectoryName(copy)!;
+                // Kopya, mühürden önce açılan tanıtıcıyla kilitlidir: klasör başlatmaya kadar başka bir klasörle değiştirilemez.
+                Assert.ThrowsAny<IOException>(() => Directory.Move(runDir, runDir + "-eski"));
+            }
+            Assert.True(File.Exists(copy));
+            AssertSealedForUser(runDir);
+            // Yöneticiler klasöre bilerek tam yetkili bırakılır; yazma denemesi yalnızca yükseltilmemiş çalışmada anlamlıdır
+            // (CI testleri yönetici olarak çalıştırır).
+            if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
+            {
+                Assert.Throws<UnauthorizedAccessException>(() => { File.WriteAllBytes(Path.Combine(runDir, "version.dll"), [1]); });
+                Assert.Throws<UnauthorizedAccessException>(() => { Directory.CreateDirectory(Path.Combine(runDir, "alt")); });
+                var reopen = new System.Security.AccessControl.DirectorySecurity();
+                reopen.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, System.Security.AccessControl.FileSystemRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+                Assert.Throws<UnauthorizedAccessException>(() => { new DirectoryInfo(runDir).SetAccessControl(reopen); });
+            }
+            Assert.Equal([copy], Directory.EnumerateFileSystemEntries(runDir));
+
+            ShutUp10.CleanOldRuns(tools);
+            Assert.False(Directory.Exists(runDir));
+        }
+        finally { Directory.Delete(tools, true); }
+    }
+
+    /// <summary>Klasör ACL'i miras almaz; kullanıcıya ve klasör sahibine (OWNER RIGHTS) hiçbir yazma/izin değiştirme hakkı vermez.</summary>
+    private static void AssertSealedForUser(string dir)
+    {
+        const System.Security.AccessControl.FileSystemRights writeLike =
+            System.Security.AccessControl.FileSystemRights.WriteData | System.Security.AccessControl.FileSystemRights.AppendData
+            | System.Security.AccessControl.FileSystemRights.WriteExtendedAttributes | System.Security.AccessControl.FileSystemRights.WriteAttributes
+            | System.Security.AccessControl.FileSystemRights.DeleteSubdirectoriesAndFiles | System.Security.AccessControl.FileSystemRights.Delete
+            | System.Security.AccessControl.FileSystemRights.ChangePermissions | System.Security.AccessControl.FileSystemRights.TakeOwnership;
+        var acl = new DirectoryInfo(dir).GetAccessControl();
+        Assert.True(acl.AreAccessRulesProtected);
+        var user = WindowsIdentity.GetCurrent().User!;
+        var ownerRights = new SecurityIdentifier("S-1-3-4");
+        var rules = acl.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<System.Security.AccessControl.FileSystemAccessRule>().ToList();
+        Assert.Contains(rules, r => r.IdentityReference.Equals(ownerRights));
+        foreach (var r in rules.Where(r => r.AccessControlType == System.Security.AccessControl.AccessControlType.Allow
+                                           && (r.IdentityReference.Equals(user) || r.IdentityReference.Equals(ownerRights))))
+            Assert.Equal((System.Security.AccessControl.FileSystemRights)0, r.FileSystemRights & writeLike);
+    }
+
+    [Fact]
+    public void RootCheck_RejectsRootsThatAreOnlyTrustedPerUser()
+    {
+        using var key = System.Security.Cryptography.RSA.Create(2048);
+        var request = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=O&O Software GmbH", key,
+            System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
+        using var fake = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
+        Assert.False(Authenticode.IsMachineTrustedRoot(fake));
+        Assert.True(Authenticode.IsSignedBy(DotnetExe, ".NET")); // gerçek zincir makine deposundaki köke dayanır
+    }
+
+    [Fact]
+    public void ShutUp10_RunFolder_RejectsAFilePlantedBeforeSealing()
+    {
+        var tools = Directory.CreateTempSubdirectory("umt-run-").FullName;
+        try
+        {
+            var exe = Path.Combine(tools, "OOSU10.exe");
+            File.Copy(DotnetExe, exe);
+            var e = Assert.Throws<UserException>(() => ShutUp10.PrepareRunCopy(exe, tools, ".NET", dir => File.WriteAllBytes(Path.Combine(dir, "version.dll"), [1])).Dispose());
+            Assert.Contains("beklenmeyen", e.Message);
+            ShutUp10.CleanOldRuns(tools);
+            Assert.Empty(Directory.EnumerateDirectories(tools, "run-*"));
+        }
+        finally { Directory.Delete(tools, true); }
     }
 
     [Fact]

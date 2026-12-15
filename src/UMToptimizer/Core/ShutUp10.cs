@@ -2,6 +2,8 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Security.AccessControl;
+using System.Security.Principal;
 
 namespace UMToptimizer.Core;
 
@@ -88,22 +90,68 @@ public static class ShutUp10
     {
         var tools = Path.GetDirectoryName(exe)!;
         CleanOldRuns(tools);
-        var runDir = Directory.CreateDirectory(Path.Combine(tools, "run-" + Guid.NewGuid().ToString("N"))).FullName;
-        var copy = Path.Combine(runDir, "OOSU10.exe");
-        try { File.Copy(exe, copy); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new UserException("O&O ShutUp10++ hazırlanamadı.", e); }
+        using var locked = PrepareRunCopy(exe, tools);
+        var copy = locked.Name;
 
-        using var locked = Authenticode.OpenIfSignedBy(copy, Publisher)
-            ?? throw new UserException("O&O ShutUp10++ imzası başlatmadan hemen önce doğrulanamadı; güvenlik için çalıştırılmadı.");
         // Kabuk üzerinden başlatılır: program yönetici isterse Windows kendi izin penceresini gösterir.
-        var psi = new ProcessStartInfo(copy) { UseShellExecute = true, WorkingDirectory = runDir };
+        var psi = new ProcessStartInfo(copy) { UseShellExecute = true, WorkingDirectory = Environment.SystemDirectory };
+        Proc.ScrubForElevation();
         try { Process.Start(psi)?.Dispose(); }
         catch (Win32Exception e) when (e.NativeErrorCode == 1223) { throw new OperationCanceledException("Yönetici izni verilmedi; O&O ShutUp10++ açılmadı.", e); }
         catch (Win32Exception e) { throw new UserException("O&O ShutUp10++ başlatılamadı.", e); }
         log?.Invoke("✓ İmza başlatmadan hemen önce yeniden doğrulandı");
     }
 
-    private static void CleanOldRuns(string tools)
+    /// <summary>
+    /// Programın kopyasını yeni bir çalışma klasörüne koyar ve klasörü mühürler. Program yönetici izniyle çalıştığı için
+    /// klasörüne DLL bırakılabilseydi (DLL sideloading) aynı kullanıcıdaki zararlı yazılım yönetici hakkı kazanırdı.
+    /// Mühürden sonra kullanıcının bu klasörde yalnızca okuma/çalıştırma hakkı kalır; OWNER RIGHTS kuralı sahibin
+    /// izinleri geri açmasını da engeller. Mühürden önce klasöre giren her şey fark edilir ve program başlatılmaz.
+    /// Kalan risk: Windows izni tanıtıcı açılırken denetler; mühürden önceki birkaç milisaniyede klasöre yazma
+    /// tanıtıcısı açmayı başaran aynı kullanıcıdaki zararlı bunu sonra da kullanabilir. Bunu tamamen kapatmak, kopyayı
+    /// yalnızca yöneticinin yazabildiği bir yere koymayı (yani önce yükseltmeyi) gerektirir.
+    /// </summary>
+    internal static FileStream PrepareRunCopy(string exe, string tools, string publisher = Publisher, Action<string>? beforeSeal = null)
+    {
+        var user = WindowsIdentity.GetCurrent().User ?? throw new UserException("Kullanıcı kimliği okunamadı.");
+        var dir = new DirectoryInfo(Path.Combine(tools, "run-" + Guid.NewGuid().ToString("N")));
+        var copy = Path.Combine(dir.FullName, "OOSU10.exe");
+        FileStream? locked = null;
+        try
+        {
+            dir.Create(Acl(user, FileSystemRights.FullControl));
+            File.Copy(exe, copy);
+            // Kopya hemen kilitlenip imzası bu tanıtıcı üzerinden doğrulanır; tanıtıcı açıkken dosya ve klasör yeniden
+            // adlandırılamaz, yani mühürden sonra klasör başka bir (DLL içeren) klasörle değiştirilemez.
+            locked = Authenticode.OpenIfSignedBy(copy, publisher)
+                ?? throw new UserException("O&O ShutUp10++ imzası başlatmadan hemen önce doğrulanamadı; güvenlik için çalıştırılmadı.");
+            beforeSeal?.Invoke(dir.FullName);
+            dir.SetAccessControl(Acl(user, FileSystemRights.ReadAndExecute));
+            if (!Directory.EnumerateFileSystemEntries(dir.FullName).SequenceEqual([copy], StringComparer.OrdinalIgnoreCase))
+                throw new UserException("O&O ShutUp10++ klasöründe beklenmeyen bir dosya bulundu; güvenlik için çalıştırılmadı.");
+            var result = locked;
+            locked = null;
+            return result;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new UserException("O&O ShutUp10++ hazırlanamadı.", e); }
+        finally { locked?.Dispose(); }
+    }
+
+    // Kurallar yalnızca klasörün kendisine uygulanır (alt öğelere geçmez): kopyalanan dosya kullanıcının olarak kalır
+    // ve sonraki açılışta silinebilir; klasöre yeni öğe eklenemez.
+    private static DirectorySecurity Acl(SecurityIdentifier user, FileSystemRights userRights)
+    {
+        var acl = new DirectorySecurity();
+        acl.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        void Allow(IdentityReference who, FileSystemRights rights) => acl.AddAccessRule(new FileSystemAccessRule(who, rights, InheritanceFlags.None, PropagationFlags.None, AccessControlType.Allow));
+        Allow(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl);
+        Allow(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), FileSystemRights.FullControl);
+        Allow(user, userRights);
+        Allow(new SecurityIdentifier("S-1-3-4"), userRights); // OWNER RIGHTS: sahibin örtük WRITE_DAC hakkını kaldırır
+        return acl;
+    }
+
+    internal static void CleanOldRuns(string tools)
     {
         foreach (var dir in Directory.EnumerateDirectories(tools, "run-*"))
         {

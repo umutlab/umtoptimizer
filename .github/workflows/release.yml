@@ -27,7 +27,8 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Inno Setup
-        run: choco install innosetup --no-progress -y
+        # Sürüm sabit: derleyici güncellemesi sessizce farklı bir kurulum üretmesin (build.ps1 "Inno Setup 6" klasörünü arar).
+        run: choco install innosetup --version 6.7.1 --no-progress -y
 
       - name: Test + publish + setup
         shell: powershell
