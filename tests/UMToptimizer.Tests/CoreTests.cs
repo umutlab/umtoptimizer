@@ -586,6 +586,8 @@ public sealed class AdbTimeoutTests
     }
 }
 
+// errors.log paylaşılır: döndürme testi ile günlüğü okuyan arayüz testleri aynı anda çalışmasın.
+[Collection("CrashLog")]
 public sealed class StorageTests
 {
     [Fact]
@@ -1051,17 +1053,42 @@ public sealed class AuthenticodeTests
                 Assert.ThrowsAny<IOException>(() => Directory.Move(runDir, runDir + "-eski"));
             }
             Assert.True(File.Exists(copy));
-            Assert.Throws<UnauthorizedAccessException>(() => { File.WriteAllBytes(Path.Combine(runDir, "version.dll"), [1]); });
-            Assert.Throws<UnauthorizedAccessException>(() => { Directory.CreateDirectory(Path.Combine(runDir, "alt")); });
-            var reopen = new System.Security.AccessControl.DirectorySecurity();
-            reopen.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, System.Security.AccessControl.FileSystemRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
-            Assert.Throws<UnauthorizedAccessException>(() => { new DirectoryInfo(runDir).SetAccessControl(reopen); });
+            AssertSealedForUser(runDir);
+            // Yöneticiler klasöre bilerek tam yetkili bırakılır; yazma denemesi yalnızca yükseltilmemiş çalışmada anlamlıdır
+            // (CI testleri yönetici olarak çalıştırır).
+            if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
+            {
+                Assert.Throws<UnauthorizedAccessException>(() => { File.WriteAllBytes(Path.Combine(runDir, "version.dll"), [1]); });
+                Assert.Throws<UnauthorizedAccessException>(() => { Directory.CreateDirectory(Path.Combine(runDir, "alt")); });
+                var reopen = new System.Security.AccessControl.DirectorySecurity();
+                reopen.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, System.Security.AccessControl.FileSystemRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+                Assert.Throws<UnauthorizedAccessException>(() => { new DirectoryInfo(runDir).SetAccessControl(reopen); });
+            }
             Assert.Equal([copy], Directory.EnumerateFileSystemEntries(runDir));
 
             ShutUp10.CleanOldRuns(tools);
             Assert.False(Directory.Exists(runDir));
         }
         finally { Directory.Delete(tools, true); }
+    }
+
+    /// <summary>Klasör ACL'i miras almaz; kullanıcıya ve klasör sahibine (OWNER RIGHTS) hiçbir yazma/izin değiştirme hakkı vermez.</summary>
+    private static void AssertSealedForUser(string dir)
+    {
+        const System.Security.AccessControl.FileSystemRights writeLike =
+            System.Security.AccessControl.FileSystemRights.WriteData | System.Security.AccessControl.FileSystemRights.AppendData
+            | System.Security.AccessControl.FileSystemRights.WriteExtendedAttributes | System.Security.AccessControl.FileSystemRights.WriteAttributes
+            | System.Security.AccessControl.FileSystemRights.DeleteSubdirectoriesAndFiles | System.Security.AccessControl.FileSystemRights.Delete
+            | System.Security.AccessControl.FileSystemRights.ChangePermissions | System.Security.AccessControl.FileSystemRights.TakeOwnership;
+        var acl = new DirectoryInfo(dir).GetAccessControl();
+        Assert.True(acl.AreAccessRulesProtected);
+        var user = WindowsIdentity.GetCurrent().User!;
+        var ownerRights = new SecurityIdentifier("S-1-3-4");
+        var rules = acl.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<System.Security.AccessControl.FileSystemAccessRule>().ToList();
+        Assert.Contains(rules, r => r.IdentityReference.Equals(ownerRights));
+        foreach (var r in rules.Where(r => r.AccessControlType == System.Security.AccessControl.AccessControlType.Allow
+                                           && (r.IdentityReference.Equals(user) || r.IdentityReference.Equals(ownerRights))))
+            Assert.Equal((System.Security.AccessControl.FileSystemRights)0, r.FileSystemRights & writeLike);
     }
 
     [Fact]

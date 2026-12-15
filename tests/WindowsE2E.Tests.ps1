@@ -35,11 +35,14 @@ function Get-State {
 
 function Invoke-Script([string]$Run) {
     $log = Join-Path $env:ProgramData "UMToptimizer\logs\e2e-$($Run.ToLowerInvariant()).log"
-    $p = Start-Process powershell.exe -ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"", '-Mode', $Run, '-Yes', '-LogPath', "`"$log`"") -PassThru -NoNewWindow
-    $p.WaitForExit()
-    Write-Host "--- $Run günlüğü (çıkış kodu $($p.ExitCode)) ---"
+    # Start-Process -PassThru, tanıtıcı önceden okunmazsa Windows PowerShell 5.1'de boş ExitCode döndürür;
+    # betik doğrudan çağrılır ve çıkış kodu $LASTEXITCODE'dan okunur. Çıktı fonksiyonun dönüş değerine karışmasın.
+    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    & $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -Mode $Run -Yes -LogPath $log | Out-Host
+    $code = $LASTEXITCODE
+    Write-Host "--- $Run günlüğü (çıkış kodu $code) ---"
     if (Test-Path $log) { Get-Content $log -Encoding UTF8 | Write-Host }
-    $p.ExitCode
+    $code
 }
 
 $before = Get-State

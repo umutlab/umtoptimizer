@@ -69,6 +69,7 @@ internal class FakeBackend : Backend
     public override void OpenPage(Uri page) => Opened.Add(page);
 }
 
+[Collection("CrashLog")]
 public sealed class ViewModelTests
 {
     private static readonly AdbDevice Phone = new("R58M12", "device", "SM_A525F");
