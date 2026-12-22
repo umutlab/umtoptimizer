@@ -327,11 +327,13 @@ public sealed partial class MainViewModel : Observable, IDisposable
             Device is { Ready: false } d ? $"{d.Serial}: telefon ekranındaki \"USB hata ayıklamaya izin ver\" penceresini onayla." :
             $"ADB: {_adbPath}";
 
-        HomeWindows = _winBackup is { } w ? $"Profil uygulanmış. Yedek: {w.Date:g}" : "Henüz profil uygulanmadı. Standart profil çoğu kullanıcı için önerilir.";
+        HomeWindows = _winBackup is { PendingAppsOnly: > 0 and var left } ? $"Ayarlar geri yüklendi; {left:N0} uygulama yeniden kurulmayı bekliyor." : _winBackup is { } w ? $"Profil uygulanmış. Yedek: {w.Date:g}" : "Henüz profil uygulanmadı. Standart profil çoğu kullanıcı için önerilir.";
         HomeAdb = missing ? "ADB kurulu değil; tek tıkla indirilebilir." : ready.Count > 0 ? $"{ready.Count} cihaz hazır." : "ADB hazır, cihaz bekleniyor.";
-        HomeBackups = $"Windows: {(_winBackup is null ? "yok" : "var")}  ·  Android: {Snapshots.Count} cihaz";
-        RestoreWindowsText = _winBackup is { } b
-            ? $"Yedek tarihi: {b.Date:g}. Kayıt defteri, hizmetler, IPv6, hosts ve güç ayarları geri yüklenir. Kaldırılan uygulamalar ve silinen dosyalar geri gelmez."
+        HomeBackups = $"Windows: {(_winBackup is null or { PendingAppsOnly: > 0 } ? "yok" : "var")}  ·  Android: {Snapshots.Count} cihaz";
+        RestoreWindowsText = _winBackup is { PendingAppsOnly: > 0 and var apps }
+            ? $"Ayarlar geri yüklendi, ancak {apps:N0} uygulama yeniden kurulamadı. Geri yükle düğmesi yalnızca kalan uygulamaları kurar (internet gerekir)."
+            : _winBackup is { } b
+            ? $"Yedek tarihi: {b.Date:g}. Kayıt defteri, hizmetler, IPv6, hosts ve güç ayarları geri yüklenir. Kaldırılan uygulamalar yeniden kurulur (internet gerekir); silinen dosyalar geri gelmez."
             : "Kayıtlı Windows yedeği yok. İlk profil uygulamasında otomatik oluşturulur.";
         HasSnapshots = Snapshots.Count > 0;
 
@@ -370,17 +372,21 @@ public sealed partial class MainViewModel : Observable, IDisposable
     {
         if (!CanApplyAndroid || AndroidProfile is not { } p || Device is not { Ready: true } d) return;
         if (!await ConfirmAsync($"{p.Name} profili uygulansın mı?", $"Cihaz: {d.Name}\n{p.Commands.Count:N0} ADB komutu çalışacak; değişen ayarların ilk değerleri yedeklenir.\n\nDikkat: {p.Risk}", "Uygula")) return;
+        var applied = 0;
         var ok = await RunAsync($"Android · {p.Name} → {d.Name}", cancellable: true, async ct =>
         {
             var r = await _backend.ApplyAndroidAsync(p, d.Serial, (i, n) => ReportProgress(n > 0 ? i / (double)n : 1), Log, ct);
             Log($"Günlük: {r.LogPath}");
-            var done = r.Total - r.Failed.Count;
+            var done = applied = r.Total - r.Failed.Count;
+            // Birkaç desteklenmeyen komut olağandır; çoğunun reddedilmesi ise profilin uygulanmadığı anlamına gelir.
+            if (r.Failed.Count > done)
+                return new(NoticeKind.Warning, $"Telefon komutların çoğunu reddetti: yalnızca {done:N0}/{r.Total:N0} komut uygulandı. Xiaomi/Redmi/POCO gibi telefonlarda Geliştirici seçenekleri > \"USB hata ayıklama (Güvenlik ayarları)\" da açık olmalı. Ayrıntılar işlem günlüğünde.");
             return r.Failed.Count == 0
                 ? new(NoticeKind.Success, $"{r.Total:N0} komutun tamamı uygulandı; {r.Undoable:N0} ayar yedeklendi.")
                 : new(NoticeKind.Success, $"{done:N0}/{r.Total:N0} komut uygulandı; {r.Undoable:N0} ayar yedeklendi. {r.Failed.Count:N0} komutu bu cihaz desteklemiyor, bu normaldir.");
         }, AndroidCloseWarning);
         var temporary = p.Commands.Count(c => c.StartsWith("setprop ", StringComparison.Ordinal));
-        if (ok && await ConfirmAsync("Cihaz yeniden başlatılsın mı?", "Bazı ayarlar ancak yeniden başlatmadan sonra etkili olur." + (temporary == 0 ? "" :
+        if (ok && applied > 0 && await ConfirmAsync("Cihaz yeniden başlatılsın mı?", "Bazı ayarlar ancak yeniden başlatmadan sonra etkili olur." + (temporary == 0 ? "" :
                 $"\n\nDikkat: bu profildeki {temporary:N0} geçici ayar (setprop) yeniden başlatmada sıfırlanır. Onları korumak istiyorsan yeniden başlatma ya da başlattıktan sonra profili tekrar uygula."),
                 "Yeniden başlat"))
             await RunRebootAsync(d);
@@ -401,14 +407,18 @@ public sealed partial class MainViewModel : Observable, IDisposable
     private async Task RestoreWindowsAsync()
     {
         if (!CanRestoreWindows || _winBackup is not { } backup) return;
-        if (!await ConfirmAsync("Windows ayarları geri yüklensin mi?", "Ayarlar ilk profil uygulamasından önceki hâline döner. Agresif profilin kaldırdığı uygulamalar winget/Microsoft Store ile yeniden kurulur; silinen geçici dosyalar geri gelmez.\n\nWindows yönetici izni isteyecek.", "Geri yükle")) return;
+        if (backup.PendingAppsOnly > 0)
+        {
+            if (!await ConfirmAsync("Kalan uygulamalar kurulsun mu?", $"{backup.PendingAppsOnly:N0} uygulama winget/Microsoft Store ile yeniden kurulacak. İnternet gerekir.", "Kur")) return;
+        }
+        else if (!await ConfirmAsync("Windows ayarları geri yüklensin mi?", "Ayarlar ilk profil uygulamasından önceki hâline döner. Agresif profilin kaldırdığı uygulamalar winget/Microsoft Store ile yeniden kurulur; silinen geçici dosyalar geri gelmez.\n\nWindows yönetici izni isteyecek.", "Geri yükle")) return;
         var bitLocker = backup.HadBitLocker &&
             await ConfirmAsync("BitLocker yeniden açılsın mı?", "Profil uygulanmadan önce BitLocker açıktı. Yeniden etkinleştirmek sürücüyü tekrar şifreler.", "Yeniden aç");
         await RunAsync("Windows · Geri yükleme", cancellable: false, async ct =>
         {
             await _backend.RunWindowsAsync("Restore", new(false, false, bitLocker), Log, ct);
             return new(NoticeKind.Success, "Geri yükleme tamamlandı. Windows'u yeniden başlat.");
-        }, WindowsCloseWarning);
+        }, RestoreCloseWarning);
     }
 
     private async Task RestoreAndroidAsync()
@@ -465,6 +475,8 @@ public sealed partial class MainViewModel : Observable, IDisposable
 
     private const string AndroidCloseWarning = "Telefondaki işlem yarıda kesilecek. O ana kadar yapılan değişikliklerin yedeği durur; Geri yükleme'den dönebilirsin.";
     private const string WindowsCloseWarning = "Windows profili yönetici olarak arka planda çalışmayı sürdürür; sonucu günlük klasöründe görebilirsin.";
+
+    private const string RestoreCloseWarning = "Ayarların geri yüklenmesi yönetici olarak arka planda sürer, ancak uygulamaların yeniden kurulumu durur. Kalan uygulamaları daha sonra Geri yükleme'den kurabilirsin.";
 
     /// <summary>İşlem sürerken pencere kapatılırsa gösterilecek, o işleme özgü uyarı.</summary>
     private string? _closeWarning;

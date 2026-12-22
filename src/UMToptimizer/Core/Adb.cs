@@ -129,6 +129,42 @@ public static partial class Adb
         _path = full;
     }
 
+    // HttpClient.Timeout, ResponseHeadersRead ile gövde okumasını kapsamaz; bu süre hiç veri gelmezse indirme bırakılır.
+    private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(60);
+
+    internal static async Task DownloadAsync(string zip, IProgress<double>? progress, CancellationToken ct,
+        HttpMessageHandler? handler = null, TimeSpan? stallTimeout = null)
+    {
+        var stall = stallTimeout ?? StallTimeout;
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        idle.CancelAfter(stall);
+        try
+        {
+            using var http = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
+            http.Timeout = Timeout.InfiniteTimeSpan;
+            using var response = await http.GetAsync(PlatformToolsUrl, HttpCompletionOption.ResponseHeadersRead, idle.Token).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            if (response.RequestMessage?.RequestUri?.Scheme != Uri.UriSchemeHttps) throw new HttpRequestException("HTTPS dışı yönlendirme");
+            var total = response.Content.Headers.ContentLength ?? 0;
+            await using var input = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false);
+            await using var output = File.Create(zip);
+            var buffer = new byte[81920];
+            long done = 0;
+            for (int n; (n = await input.ReadAsync(buffer, idle.Token).ConfigureAwait(false)) > 0;)
+            {
+                idle.CancelAfter(stall);
+                if ((done += n) > MaxDownloadBytes) throw new UserException("ADB paketi beklenenden büyük; güvenlik için indirilmedi.");
+                await output.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
+                if (total > 0) progress?.Report(Math.Min(1, done / (double)total));
+            }
+        }
+        catch (Exception e) when (e is HttpRequestException or IOException
+                                  || (e is OperationCanceledException && !ct.IsCancellationRequested))
+        {
+            throw new UserException("ADB indirilemedi. İnternet bağlantını kontrol edip tekrar dene.", e);
+        }
+    }
+
     public static async Task InstallAsync(IProgress<double>? progress = null, CancellationToken ct = default)
     {
         var work = IOPath.Combine(AppPaths.Root, ".adb-" + Guid.NewGuid().ToString("N"));
@@ -136,29 +172,7 @@ public static partial class Adb
         {
             Directory.CreateDirectory(work);
             var zip = IOPath.Combine(work, "platform-tools.zip");
-            try
-            {
-                using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-                using var response = await http.GetAsync(PlatformToolsUrl, HttpCompletionOption.ResponseHeadersRead, ct);
-                response.EnsureSuccessStatusCode();
-                if (response.RequestMessage?.RequestUri?.Scheme != Uri.UriSchemeHttps) throw new HttpRequestException("HTTPS dışı yönlendirme");
-                var total = response.Content.Headers.ContentLength ?? 0;
-                await using var input = await response.Content.ReadAsStreamAsync(ct);
-                await using var output = File.Create(zip);
-                var buffer = new byte[81920];
-                long done = 0;
-                for (int n; (n = await input.ReadAsync(buffer, ct)) > 0;)
-                {
-                    if ((done += n) > MaxDownloadBytes) throw new InvalidDataException("Paket beklenenden büyük.");
-                    await output.WriteAsync(buffer.AsMemory(0, n), ct);
-                    if (total > 0) progress?.Report(Math.Min(1, done / (double)total));
-                }
-            }
-            catch (Exception e) when (e is HttpRequestException or IOException or InvalidDataException
-                                      || (e is OperationCanceledException && !ct.IsCancellationRequested))
-            {
-                throw new UserException("ADB indirilemedi. İnternet bağlantını kontrol edip tekrar dene.", e);
-            }
+            await DownloadAsync(zip, progress, ct);
 
             var fresh = IOPath.Combine(work, "platform-tools");
             try { ZipFile.ExtractToDirectory(zip, work); }

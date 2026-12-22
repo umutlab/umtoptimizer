@@ -50,15 +50,15 @@
 
 | Dosya | Açıklama |
 |---|---|
-| `UMToptimizer-Setup-4.3.1.exe` | Kurulum sihirbazı. "Yalnızca benim için" seçilirse yönetici izni istemez. İsteğe bağlı olarak ADB'yi de indirir. |
-| `UMToptimizer-4.3.1-portable.exe` | Kurulum gerektirmeyen tek dosya. |
+| `UMToptimizer-Setup-4.3.2.exe` | Kurulum sihirbazı. "Yalnızca benim için" seçilirse yönetici izni istemez. İsteğe bağlı olarak ADB'yi de indirir. |
+| `UMToptimizer-4.3.2-portable.exe` | Kurulum gerektirmeyen tek dosya. |
 
 - **Gereksinim:** Windows 10 1809 veya üzeri, x64. .NET kurulu olması gerekmez (self-contained).
 - **SmartScreen:** Dosyalar imzalı değildir; "bilinmeyen yayımcı" uyarısında **Ek bilgi → Yine de çalıştır** seçin.
 - **Doğrulama:** Sürüm dosyaları bu depodaki kaynaktan GitHub Actions ile derlenir ([release.yml](.github/workflows/release.yml)). İndirdiğiniz dosyanın özetini sürüm notlarındaki SHA-256 değeriyle karşılaştırabilirsiniz:
 
   ```powershell
-  Get-FileHash .\UMToptimizer-4.3.1-portable.exe
+  Get-FileHash .\UMToptimizer-4.3.2-portable.exe
   ```
 
 ## Özellikler
@@ -154,7 +154,7 @@ Paket açıklamaları ve güvenlik düzeyleri [Universal Android Debloater Next 
 - **Windows:** Yedek yalnızca betikteki ayar tablosunda tanımlı kayıt defteri değerlerini ve hizmetleri geri yükleyebilir. Yedekte bulunan başka bir anahtar yazılmaz, atlanır ve günlüğe kaydedilir.
 - **Android:** Her cihaz için ayrı yedek tutulur. Geri yükleme için cihaz bağlı ve yetkili olmalıdır. Geri yüklenemeyen ayarlar yedekte kalır (tekrar denenebilir); izin listesine uymayan (kurcalanmış) girdiler günlüğe yazılıp yedekten çıkarılır; güvenle geri yazılamayan gerçek değerler yedekte saklanır.
 - **BitLocker:** Profil BitLocker'ı kapattıysa geri yükleme isteğe bağlı olarak yeniden açar. Önce TPM koruyucusu, sonra yeni bir kurtarma anahtarı eklenir. Anahtarın kimliği günlüğe yazılır; anahtarı hemen **Ayarlar → Gizlilik ve güvenlik → Cihaz şifreleme** üzerinden yedekleyin.
-- **Geri alınamayanlar:** Silinen geçici dosyalar ve Disk Temizleme'nin sildikleri, Debloat ile silinen uygulama verileri, Android `Compile` profili ve O&O ShutUp10++'ın kendi değişiklikleri (onları aracın kendi menüsünden geri alın). Kaldırılan uygulamalar yeniden kurulur; Explorer klasör görünümleri `.reg` yedeğinden geri gelir.
+- **Geri alınamayanlar:** Silinen geçici dosyalar ve Disk Temizleme'nin sildikleri, Debloat ile silinen uygulama verileri ve O&O ShutUp10++'ın kendi değişiklikleri (onları aracın kendi menüsünden geri alın). Kaldırılan uygulamalar yeniden kurulur; Explorer klasör görünümleri `.reg` yedeğinden geri gelir.
 - **Kısmi hatalar:** Profilde bir adım başarısız olursa uygulama sonunda uyarı gösterir (adımlar günlükte ✗ ile işaretlidir). Geri yükleme noktası istenip oluşturulamazsa profil hiç uygulanmaz. Önceki yedek okunamıyorsa da hiçbir ayar değiştirilmez.
 - **Önceki sürümlerden yükseltme:** Mevcut yedeğe, bu sürümle tabloya eklenen ayarların (henüz değiştirilmemiş) ilk değerleri eklenir; böylece yeni ayarlar da geri alınabilir.
 
@@ -178,13 +178,27 @@ UMToptimizer yönetici yetkisiyle sistem ayarlarına dokunduğu için güvenlik,
 
 - Sürüm dosyaları kod imzalı değildir. `platform-tools` paketi için Google sabit bir özet yayımlamaz (güven HTTPS'e dayanır).
 - Adobe engelleme listesi üçüncü taraf bir depodan, sabit bir commit'ten alınır; hosts dosyası sistem ANSI kod sayfasıyla yeniden yazılır.
-- O&O ShutUp10++ ve ADB imza denetimi çevrimdışı da çalışsın diye sertifika iptal listesine bakmaz.
+- O&O ShutUp10++ ve ADB imza denetimi iptal edilmiş sertifikaları reddeder; ancak iptal sunucusuna ulaşılamazsa (çevrimdışı) imza iptal denetimi olmadan kabul edilir.
+- Uygulamayı "Yönetici olarak çalıştır" ile açmayın; gerek yoktur. Uygulama yükseltilmiş açılırsa kullanıcının değiştirebildiği dosyalar (ör. `adb.exe` yanındaki DLL'ler, winget) da yönetici yetkisiyle çalışır.
+- `%ProgramData%\UMToptimizer` altındaki yedekler bu bilgisayardaki diğer kullanıcılar tarafından okunabilir (değiştirilemez).
 - Başka bir yönetici hesabıyla yükseltmede betik kullanıcının kayıt defteri kovanına (`HKEY_USERS\<SID>`) yönetici olarak yazar.
 - Aynı kullanıcının yükseltilmemiş ve yükseltilmiş süreçleri arasındaki sınır (UAC) güvenlik sınırı sayılmaz.
 
-Güvenlik açığı bildirmek için lütfen [Issues](https://github.com/umutlab/umtoptimizer/issues) üzerinden ayrıntı vermeden iletişime geçin.
+Güvenlik açığı bildirmek için [SECURITY.md](SECURITY.md) dosyasına bakın. Katkı için: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Sürüm geçmişi
+
+### 4.3.2
+
+Güvenlik ve kararlılık sürümü. Ayrıntılı liste: [docs/release-notes/v4.3.2.md](docs/release-notes/v4.3.2.md).
+
+| Konu | Değişiklik |
+|---|---|
+| Güvenlik | Yönetici betiği artık ilk iş olarak PowerShell modül yolunu yalnızca Windows'un kendi klasörüne sabitler. Önceden, kullanıcının `Belgeler\WindowsPowerShell\Modules` klasörüne bırakılmış `Split-Path` gibi yerleşik adlı bir modül, UAC onayından sonra yönetici olarak çalışabiliyordu. O&O ShutUp10++ artık kilitlenen dosyanın gerçek yolundan başlatılır; üst klasör bağlantısı değiştirilerek başka bir klasöre yönlendirilemez. |
+| Windows geri yükleme | Uygulamalar yeniden kurulurken pencere kapatılırsa ya da internet yoksa kalan uygulamaların listesi artık kaybolmaz; **Geri yükleme** yalnızca kalanları kurmayı yeniden dener. BitLocker zaten açıksa yeniden etkinleştirme denenmez. |
+| Android profilleri | Telefon komutların çoğunu reddederse artık yeşil "başarılı" yerine uyarı gösterilir ve yeniden başlatma sorulmaz. |
+| ADB indirme | Sunucu yanıt vermeyi bırakırsa 60 saniye sonra durur. |
+| Komut satırı | `windows restore` için `--reenable-bitlocker` eklendi; BitLocker önceden açıksa uyarı yazılır. |
 
 ### 4.3.1
 
@@ -309,7 +323,7 @@ winget install Microsoft.DotNet.SDK.10 JRSoftware.InnoSetup
 .\build.ps1 -NoSetup
 ```
 
-- `.\build.ps1`: test → publish → `dist\UMToptimizer-Setup-4.3.1.exe` + `.sha256`
+- `.\build.ps1`: test → publish → `dist\UMToptimizer-Setup-4.3.2.exe` + `.sha256`
 - `.\build.ps1 -NoSetup`: Inno Setup olmadan test → `publish\UMToptimizer.exe`
 - `v1.2.3` biçiminde bir etiket gönderildiğinde GitHub Actions test eder, derler ve sürümü otomatik yayımlar.
 
@@ -379,7 +393,7 @@ build.ps1                     Test → publish → setup → SHA-256
 ```
 UMToptimizer profiles
 UMToptimizer windows apply <standard|aggressive> --yes [--restore-point] [--allow-bitlocker]
-UMToptimizer windows restore --yes
+UMToptimizer windows restore --yes [--reenable-bitlocker]
 UMToptimizer android devices
 UMToptimizer android preview <profil>
 UMToptimizer android apply <profil> [--serial ID] --yes
@@ -395,6 +409,7 @@ Sistemi değiştiren her komut `--yes` olmadan çalışmaz; yalnızca ne yapaca�
 |---|---|
 | Android ilk-değer yedekleri | `%LOCALAPPDATA%\UMToptimizer\android\<seri>.json` |
 | Debloat geçmişi | `%LOCALAPPDATA%\UMToptimizer\debloat\<seri>-<özet>.json` |
+| Yeniden kurulmayı bekleyen uygulamalar | `%LOCALAPPDATA%\UMToptimizer\pending-reinstall.json` |
 | İndirilen ADB | `%LOCALAPPDATA%\UMToptimizer\platform-tools` |
 | Android günlükleri, `errors.log` | `%LOCALAPPDATA%\UMToptimizer\logs` |
 | Windows yedeği ve günlükleri | `%ProgramData%\UMToptimizer` (yalnızca yöneticiler yazabilir) |

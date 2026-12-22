@@ -852,6 +852,40 @@ public sealed class WindowsScriptTests
     public async Task RunAsync_RejectsUnknownMode() =>
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => WindowsTweaks.RunAsync("Evil'; calc", new()));
 
+    /// <summary>
+    /// Kullanıcının modül klasörüne bırakılan, temel cmdlet adlarını taşıyan bir modül betikte (yönetici olarak) çalışmamalı.
+    /// </summary>
+    [Fact]
+    public void Script_DoesNotAutoloadUserModules_EvenForBuiltInCmdletNames()
+    {
+        if (IsElevated) return; // yükseltilmiş çalışmada betik profili gerçekten uygulardı
+        var dir = Directory.CreateTempSubdirectory("umt-modul-").FullName;
+        try
+        {
+            var module = Directory.CreateDirectory(Path.Combine(dir, "mods", "Kotu")).FullName;
+            var marker = Path.Combine(dir, "calisti.txt");
+            string[] names = ["Split-Path", "Join-Path", "Get-ItemProperty", "Write-Host"];
+            File.WriteAllText(Path.Combine(module, "Kotu.psm1"),
+                string.Concat(names.Select(n => $"function {n} {{ [IO.File]::AppendAllText('{marker}', '{n} ') }}\n")) + $"Export-ModuleMember -Function {string.Join(',', names)}\n");
+            File.WriteAllText(Path.Combine(module, "Kotu.psd1"),
+                $"@{{ ModuleVersion='1.0'; RootModule='Kotu.psm1'; FunctionsToExport=@({string.Join(',', names.Select(n => $"'{n}'"))}) }}");
+            var path = Path.Combine(dir, "s.ps1");
+            File.WriteAllText(path, WindowsTweaks.Script, new System.Text.UTF8Encoding(true));
+            var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+            psi.Environment["PSModulePath"] = Path.Combine(dir, "mods") + ";" + Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\Modules");
+            foreach (var a in (string[])["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+                         WindowsTweaks.ElevatedCommand(path, WindowsTweaks.Script, "Standard", Path.Combine(dir, "l.log"), new(false))])
+                psi.ArgumentList.Add(a);
+            using var p = Process.Start(psi)!;
+            p.StandardOutput.ReadToEnd();
+            p.WaitForExit();
+            Assert.Equal(1, p.ExitCode);
+            Assert.False(File.Exists(marker), "Yerleştirilen modül çalıştı: " + (File.Exists(marker) ? File.ReadAllText(marker) : ""));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
     [Theory]
     [InlineData(false, 1, "umt-test-")]
     [InlineData(true, 3, "umt-test-")]
@@ -882,6 +916,24 @@ public sealed class WindowsScriptTests
 
 public sealed class WindowsRestoreTests
 {
+    [Fact]
+    public void PendingApps_SurviveUntilInstalled_AndIgnoreUnknownNames()
+    {
+        var dir = Directory.CreateTempSubdirectory("umt-pending-").FullName;
+        try
+        {
+            var file = Path.Combine(dir, "pending.json");
+            Assert.Empty(AppReinstall.ReadPending(file));
+            AppReinstall.SavePending(file, ["Edge", "--source evil", "Microsoft.Todos"]);
+            Assert.Equal(["Edge", "Microsoft.Todos"], AppReinstall.ReadPending(file));
+            AppReinstall.SavePending(file, []);
+            Assert.False(File.Exists(file));
+            File.WriteAllText(file, "bozuk {");
+            Assert.Empty(AppReinstall.ReadPending(file));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
     [Fact]
     public void OversizedBackupFile_IsNotLoadedIntoMemory()
     {
@@ -1116,6 +1168,40 @@ public sealed class AuthenticodeTests
             Assert.Empty(Directory.EnumerateDirectories(tools, "run-*"));
         }
         finally { Directory.Delete(tools, true); }
+    }
+
+    [Fact]
+    public void ShutUp10_ParentJunctionRetargetedAfterVerification_StillLaunchesTheVerifiedFile()
+    {
+        var root = Directory.CreateTempSubdirectory("umt-run-").FullName;
+        static void Link(string link, string target)
+        {
+            using var mk = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"") { CreateNoWindow = true, UseShellExecute = false })!;
+            mk.WaitForExit();
+            Assert.Equal(0, mk.ExitCode);
+        }
+        try
+        {
+            string real = Directory.CreateDirectory(Path.Combine(root, "gercek")).FullName, evil = Directory.CreateDirectory(Path.Combine(root, "kotu")).FullName;
+            var tools = Path.Combine(root, "tools");
+            Link(tools, real);
+            File.Copy(DotnetExe, Path.Combine(real, "OOSU10.exe"));
+            using var locked = ShutUp10.PrepareRunCopy(Path.Combine(tools, "OOSU10.exe"), tools, ".NET", dir =>
+            {
+                Directory.CreateDirectory(Path.Combine(evil, Path.GetFileName(dir)));
+                Directory.Delete(tools);
+                Link(tools, evil);
+            });
+            var launch = ShutUp10.FinalPath(locked);
+            Assert.Equal("gercek", new DirectoryInfo(Path.GetDirectoryName(launch)!).Parent!.Name);
+            AssertSealedForUser(Path.GetDirectoryName(launch)!);
+        }
+        finally
+        {
+            Directory.Delete(Path.Combine(root, "tools"));
+            foreach (var d in new[] { "gercek", "kotu" }) ShutUp10.CleanOldRuns(Path.Combine(root, d));
+            Directory.Delete(root, true);
+        }
     }
 
     [Fact]

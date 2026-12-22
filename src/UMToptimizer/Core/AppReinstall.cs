@@ -55,6 +55,17 @@ public static class AppReinstall
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { return []; }
     }
 
+    // Betik, ayarlar geri yüklenince yedeği arşivler; uygulamalar ondan SONRA kurulur. Kurulum yarıda kesilir (pencere
+    // kapanır) ya da başarısız olursa (internet yok) liste kaybolmasın diye kalanlar bu dosyada tutulur.
+    public static IReadOnlyList<string> ReadPending(string file) =>
+        [.. Plan((Json.Read<List<string>>(file) ?? []).Where(n => n is not null)).Select(s => s.Name)];
+
+    public static void SavePending(string file, IReadOnlyCollection<string> apps)
+    {
+        try { if (apps.Count == 0) File.Delete(file); else Json.Write(file, apps); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { CrashLog.Write("AppReinstall.SavePending", e); }
+    }
+
     public static IReadOnlyList<ReinstallStep> Plan(IEnumerable<string> removed)
     {
         var steps = new List<ReinstallStep>();
@@ -69,7 +80,7 @@ public static class AppReinstall
     }
 
     /// <summary>Kurulamayan uygulamaların adlarını döndürür (boşsa hepsi kuruldu).</summary>
-    public static async Task<IReadOnlyList<string>> RunAsync(IReadOnlyList<string> removed, Action<string>? log, CancellationToken ct)
+    public static async Task<IReadOnlyList<string>> RunAsync(IReadOnlyList<string> removed, Action<string>? log, CancellationToken ct, Action<string>? installed = null)
     {
         var steps = Plan(removed);
         if (steps.Count == 0) return [];
@@ -89,7 +100,7 @@ public static class AppReinstall
             try
             {
                 var r = await Proc.RunAsync(winget, s.Args, ct: timeout.Token).ConfigureAwait(false);
-                if (OkCodes.Contains(r.ExitCode)) { log?.Invoke($"✓ Yeniden kuruldu: {s.Name}"); continue; }
+                if (OkCodes.Contains(r.ExitCode)) { log?.Invoke($"✓ Yeniden kuruldu: {s.Name}"); installed?.Invoke(s.Name); continue; }
                 log?.Invoke($"✗ {s.Name} kurulamadı (winget 0x{r.ExitCode:X8})");
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { log?.Invoke($"✗ {s.Name} kurulumu zaman aşımına uğradı"); }

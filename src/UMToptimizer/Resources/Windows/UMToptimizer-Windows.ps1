@@ -10,6 +10,11 @@ param(
     [string]$DataRoot
 )
 
+# İLK deyim olmalı: Split-Path/Join-Path gibi temel cmdlet'ler de modülden otomatik yüklenir ve varsayılan arama yolunda
+# kullanıcının Belgeler\WindowsPowerShell\Modules klasörü öndedir. Oraya bırakılmış aynı adlı bir modül yönetici olarak
+# çalışırdı. Bu satırdan önce hiçbir cmdlet çağrılmamalı.
+$env:PSModulePath = [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules'
+
 # Yükseltilmiş süreç ortam değişkenlerini çağırandan devralır; yükseltilmemiş bir program WINDIR/ProgramData/PSModulePath'i
 # değiştirerek yönetici olarak çalışacak programları kendi dosyalarına yönlendirebilirdi. Yollar API'den/HKLM'den alınır.
 $Sys32 = [Environment]::SystemDirectory
@@ -707,7 +712,8 @@ function Restore-All {
                 & $Ipconfig /flushdns | Out-Null
             }
         }
-        if ($ReenableBitLocker -and $b.BitLockerWasOn) {
+        if ($ReenableBitLocker -and $b.BitLockerWasOn -and (Test-BitLockerOn)) { Log 'BitLocker zaten açık; değiştirilmedi.' }
+        elseif ($ReenableBitLocker -and $b.BitLockerWasOn) {
             Step 'BitLocker yeniden etkinleştirme istendi (TPM)' { Enable-BitLocker -MountPoint $SysDrive -TpmProtector -ErrorAction Stop }
             Step 'BitLocker kurtarma anahtarı eklendi' {
                 $v = Add-BitLockerKeyProtector -MountPoint $SysDrive -RecoveryPasswordProtector -ErrorAction Stop
@@ -821,9 +827,6 @@ if ($MyInvocation.InvocationName -eq '.') { return }
 try {
     $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     if (-not $admin) { Write-Host 'Yönetici yetkisi gerekli. Hiçbir değişiklik yapılmadı.'; exit 1 }
-    # Modüller (NetAdapter, Defender, Appx, BitLocker, Dism…) yalnızca System32'den otomatik yüklenir; kullanıcının
-    # Belgeler\WindowsPowerShell\Modules klasörüne bırakılmış bir modül yönetici oturumuna giremez.
-    $env:PSModulePath = Join-Path $Sys32 'WindowsPowerShell\v1.0\Modules'
     Protect-DataDir
     # Yükseltilmiş araçlar (DISM, cleanmgr) kullanıcının %TEMP% klasörünü kullanmasın: oraya aynı kullanıcıdaki bir program
     # yazabilir. Geçici dosyalar yalnızca yöneticilerin yazabildiği korumalı klasöre yönlendirilir; olmazsa varsayılan kalır.

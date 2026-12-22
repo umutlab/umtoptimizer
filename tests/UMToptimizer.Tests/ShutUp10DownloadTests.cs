@@ -44,6 +44,22 @@ public sealed class ShutUp10DownloadTests
     }
 
     [Fact]
+    public async Task AdbDownload_StallsOut_AndReportsOversizeSeparately()
+    {
+        var dir = Directory.CreateTempSubdirectory("umt-adb-").FullName;
+        try
+        {
+            var zip = Path.Combine(dir, "p.zip");
+            var run = Adb.DownloadAsync(zip, null, default, new Stall(), TimeSpan.FromMilliseconds(300));
+            Assert.Same(run, await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(15))));
+            Assert.Contains("İnternet bağlantını", (await Assert.ThrowsAsync<UserException>(() => run)).Message);
+            var big = await Assert.ThrowsAsync<UserException>(() => Adb.DownloadAsync(zip, null, default, new Serve(201L * 1024 * 1024, declare: false)));
+            Assert.Contains("beklenenden büyük", big.Message);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
     public async Task StalledDownload_StopsInsteadOfHangingForever()
     {
         var dir = Directory.CreateTempSubdirectory("umt-oosu-").FullName;
