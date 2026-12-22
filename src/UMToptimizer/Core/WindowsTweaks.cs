@@ -11,7 +11,11 @@ namespace UMToptimizer.Core;
 
 public sealed record WindowsOptions(bool RestorePoint = true, bool AllowBitLocker = false, bool ReenableBitLocker = false);
 
-public sealed record WindowsBackupInfo(DateTime Date, bool HadBitLocker);
+public sealed record WindowsBackupInfo(DateTime Date, bool HadBitLocker)
+{
+    /// <summary>0'dan büyükse ayar yedeği yoktur (geri yüklenmiştir); yalnızca bu kadar uygulama yeniden kurulmayı bekliyordur.</summary>
+    public int PendingAppsOnly { get; init; }
+}
 
 public static class WindowsTweaks
 {
@@ -27,6 +31,10 @@ public static class WindowsTweaks
     public static string Script => ScriptText.Value;
 
     public static WindowsBackupInfo? ReadBackupInfo() =>
+        ReadSettingsBackup() ?? (AppReinstall.ReadPending(AppPaths.PendingApps) is { Count: > 0 } pending
+            ? new(File.GetLastWriteTime(AppPaths.PendingApps), false) { PendingAppsOnly = pending.Count } : null);
+
+    private static WindowsBackupInfo? ReadSettingsBackup() =>
         ReadBackupInfo(AppPaths.WindowsData, WindowsIdentity.GetCurrent().User?.Value ?? "");
 
     // Sistem ayarları backup.json'da, kişisel (HKCU) ayarlar kullanıcıya özel user-<SID>.json'da tutulur;
@@ -58,6 +66,19 @@ public static class WindowsTweaks
     public static async Task RunAsync(string mode, WindowsOptions o, Action<string>? log = null, CancellationToken ct = default)
     {
         if (!Modes.Contains(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        IReadOnlyList<string> removedApps = [];
+        if (mode == "Restore")
+        {
+            var pending = AppReinstall.ReadPending(AppPaths.PendingApps);
+            if (pending.Count > 0 && ReadSettingsBackup() is null)
+            {
+                log?.Invoke("Ayarlar daha önce geri yüklendi; yalnızca kalan uygulamalar kuruluyor.");
+                await UserSteps.RestoreAsync(pending, log, ct).ConfigureAwait(false);
+                return;
+            }
+            // Başarılı geri yükleme yedeği arşivler; yeniden kurulacak uygulamaların listesi önceden okunur ve saklanır.
+            removedApps = [.. pending.Union(AppReinstall.ReadRemoved(AppPaths.WindowsBackup), StringComparer.OrdinalIgnoreCase)];
+        }
         var powershell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
         if (!File.Exists(powershell)) throw new UserException("Windows PowerShell bulunamadı; Windows profilleri bu bilgisayarda çalıştırılamıyor.");
 
@@ -66,8 +87,6 @@ public static class WindowsTweaks
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new UserException("Geçici klasör oluşturulamadı.", e); }
         var script = Path.Combine(dir, "UMToptimizer-Windows.ps1");
         var logFile = Path.Combine(AppPaths.WindowsData, "logs", $"windows-{mode.ToLowerInvariant()}-{DateTime.Now:yyyyMMdd-HHmmss}.log");
-        // Başarılı geri yükleme yedeği arşivler; yeniden kurulacak uygulamaların listesi önceden okunur.
-        var removedApps = mode == "Restore" ? AppReinstall.ReadRemoved(AppPaths.WindowsBackup) : [];
         try
         {
             var text = Script;
@@ -95,6 +114,8 @@ public static class WindowsTweaks
             {
                 throw new UserException("Yönetici olarak çalıştırma başlatılamadı; hiçbir değişiklik yapılmadı.", ex);
             }
+
+            if (mode == "Restore") AppReinstall.SavePending(AppPaths.PendingApps, removedApps);
 
             const string unknown = "Windows profilinin sonucu okunamadı. Ayrıntılar günlük klasöründe; yapılan değişiklikleri Geri yükleme'den geri alabilirsin.";
             int exit;
@@ -208,9 +229,15 @@ public static class UserSteps
         catch (OperationCanceledException) { throw; }
         catch (Exception e) { CrashLog.Write("UserSteps.StoreDbRestore", e); }
 
-        var failed = await AppReinstall.RunAsync(removedApps, log, ct).ConfigureAwait(false);
+        var left = AppReinstall.Plan(removedApps).Select(s => s.Name).ToList();
+        AppReinstall.SavePending(AppPaths.PendingApps, left);
+        var failed = await AppReinstall.RunAsync(removedApps, log, ct, installed: name =>
+        {
+            left.Remove(name);
+            AppReinstall.SavePending(AppPaths.PendingApps, left);
+        }).ConfigureAwait(false);
         if (failed.Count > 0)
-            throw new UserException($"Ayarlar geri yüklendi, ancak şu uygulamalar yeniden kurulamadı: {string.Join(", ", failed)}. Microsoft Store'dan elle kurabilirsin.");
+            throw new UserException($"Ayarlar geri yüklendi, ancak şu uygulamalar yeniden kurulamadı: {string.Join(", ", failed)}. Geri yükleme'yi tekrar deneyebilir ya da Microsoft Store'dan elle kurabilirsin.");
     }
 
     public static async Task RunAsync(bool aggressive, Action<string>? log, CancellationToken ct)

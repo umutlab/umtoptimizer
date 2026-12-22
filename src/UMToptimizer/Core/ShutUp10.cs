@@ -3,12 +3,13 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Security.AccessControl;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 
 namespace UMToptimizer.Core;
 
 /// <summary>O&amp;O ShutUp10++'ı resmî adresinden sessizce indirir, imzasını doğrular ve başlatır.</summary>
-public static class ShutUp10
+public static partial class ShutUp10
 {
     public const string Url = "https://dl5.oo-software.com/files/ooshutup10/OOSU10.exe";
     public const string Publisher = "O&O Software GmbH";
@@ -122,7 +123,8 @@ public static class ShutUp10
         var tools = Path.GetDirectoryName(exe)!;
         CleanOldRuns(tools);
         using var locked = PrepareRunCopy(exe, tools);
-        var copy = locked.Name;
+        // Üst klasörlerden biri bağlantıysa (junction) hedefi doğrulamadan sonra değiştirilebilir; kilitli dosyanın gerçek yolu başlatılır.
+        var copy = FinalPath(locked);
 
         // Kabuk üzerinden başlatılır: program yönetici isterse Windows kendi izin penceresini gösterir.
         var psi = new ProcessStartInfo(copy) { UseShellExecute = true, WorkingDirectory = Environment.SystemDirectory };
@@ -157,8 +159,10 @@ public static class ShutUp10
             locked = Authenticode.OpenIfSignedBy(copy, publisher)
                 ?? throw new UserException("O&O ShutUp10++ imzası başlatmadan hemen önce doğrulanamadı; güvenlik için çalıştırılmadı.");
             beforeSeal?.Invoke(dir.FullName);
-            dir.SetAccessControl(Acl(user, FileSystemRights.ReadAndExecute));
-            if (!Directory.EnumerateFileSystemEntries(dir.FullName).SequenceEqual([copy], StringComparer.OrdinalIgnoreCase))
+            var real = FinalPath(locked);
+            var realDir = Path.GetDirectoryName(real)!;
+            new DirectoryInfo(realDir).SetAccessControl(Acl(user, FileSystemRights.ReadAndExecute));
+            if (!Directory.EnumerateFileSystemEntries(realDir).SequenceEqual([real], StringComparer.OrdinalIgnoreCase))
                 throw new UserException("O&O ShutUp10++ klasöründe beklenmeyen bir dosya bulundu; güvenlik için çalıştırılmadı.");
             var result = locked;
             locked = null;
@@ -167,6 +171,20 @@ public static class ShutUp10
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new UserException("O&O ShutUp10++ hazırlanamadı.", e); }
         finally { locked?.Dispose(); }
     }
+
+    /// <summary>Açık dosyanın bağlantılar çözülmüş gerçek yolu. Dosya açık kaldıkça bu yoldaki klasörler yeniden adlandırılamaz.</summary>
+    internal static string FinalPath(FileStream file)
+    {
+        var buffer = new char[32768];
+        var n = GetFinalPathNameByHandle(file.SafeFileHandle, buffer, (uint)buffer.Length, 0);
+        if (n == 0 || n >= buffer.Length) throw new IOException("Dosyanın gerçek yolu okunamadı.", Marshal.GetHRForLastWin32Error());
+        var path = new string(buffer, 0, (int)n);
+        return path.StartsWith(@"\\?\UNC\", StringComparison.Ordinal) ? @"\\" + path[8..]
+            : path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path;
+    }
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+    private static partial uint GetFinalPathNameByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, [Out] char[] path, uint length, uint flags);
 
     // Kurallar yalnızca klasörün kendisine uygulanır (alt öğelere geçmez): kopyalanan dosya kullanıcının olarak kalır
     // ve sonraki açılışta silinebilir; klasöre yeni öğe eklenemez.

@@ -18,7 +18,7 @@ internal static partial class Program
             {
                 var app = new App();
                 app.InitializeComponent();
-                return app.Run();
+                return app.Run(new UI.MainWindow());
             }
             catch (Exception e)
             {

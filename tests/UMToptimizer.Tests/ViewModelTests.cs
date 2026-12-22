@@ -160,6 +160,38 @@ public sealed class ViewModelTests
     }
 
     [Fact]
+    public async Task AndroidApply_MostlyRejected_IsAWarning_AndDoesNotOfferReboot()
+    {
+        var backend = new FakeBackend { DeviceList = [Phone], Apply = (_, _, _) => Task.FromResult(new ApplyResult(2, ["a", "b"], 0, "log")) };
+        using var vm = await Started(backend);
+        await Until(() => vm.CanApplyAndroid, "cihaz");
+
+        vm.ApplyAndroidCommand.Execute(null);
+        await Answer(vm, yes: true);
+        await Until(() => vm.Notice is not null && !vm.IsBusy, "bildirim");
+        await Task.Delay(100);
+
+        Assert.Equal(NoticeKind.Warning, vm.Notice!.Kind);
+        Assert.Contains("0/2", vm.Notice.Text);
+        Assert.Null(vm.Confirm);
+    }
+
+    [Fact]
+    public async Task PendingAppsOnly_KeepsRestoreAvailable_AndSaysOnlyAppsAreLeft()
+    {
+        var backend = new FakeBackend { Backup = new(DateTime.Now, false) { PendingAppsOnly = 2 } };
+        using var vm = await Started(backend);
+        await Until(() => vm.CanRestoreWindows, "geri yükleme");
+        Assert.Contains("2 uygulama", vm.RestoreWindowsText);
+
+        vm.RestoreWindowsCommand.Execute(null);
+        await Until(() => vm.Confirm is not null, "onay");
+        Assert.Contains("Kalan uygulamalar", vm.Confirm!.Title);
+        await Answer(vm, yes: true);
+        await Until(() => backend.Calls.Contains("windows:Restore"), "geri yükleme çağrısı");
+    }
+
+    [Fact]
     public async Task DeclinedUac_IsInformation_NotAnError()
     {
         var backend = new FakeBackend { Windows = () => throw new OperationCanceledException("Yönetici izni verilmedi; hiçbir değişiklik yapılmadı.") };

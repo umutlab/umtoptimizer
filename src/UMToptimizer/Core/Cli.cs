@@ -9,7 +9,7 @@ public static class Cli
 
           UMToptimizer profiles
           UMToptimizer windows apply <standard|aggressive> --yes [--restore-point] [--allow-bitlocker]
-          UMToptimizer windows restore --yes
+          UMToptimizer windows restore --yes [--reenable-bitlocker]
           UMToptimizer android devices
           UMToptimizer android preview <profil>
           UMToptimizer android apply <profil> [--serial ID] --yes
@@ -76,7 +76,10 @@ public static class Cli
 
                 case ["windows", "restore"]:
                     if (!yes) return Fail("Windows yedeğini geri yüklemek için --yes ekleyin.");
-                    await WindowsTweaks.RunAsync("Restore", new(RestorePoint: false), Print);
+                    var bitLocker = flags.Contains("--reenable-bitlocker");
+                    if (!bitLocker && WindowsTweaks.ReadBackupInfo() is { HadBitLocker: true })
+                        Print("UYARI: Profil uygulanmadan önce BitLocker açıktı. Profil onu kapattıysa geri yükleme yeniden AÇMAZ; açmak için --reenable-bitlocker kullanın.");
+                    await WindowsTweaks.RunAsync("Restore", new(RestorePoint: false, ReenableBitLocker: bitLocker), Print);
                     return 0;
 
                 case ["android", "devices"]:

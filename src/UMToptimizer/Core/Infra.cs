@@ -22,6 +22,8 @@ public static class AppPaths
     public static string AdbDir => Path.Combine(Root, "platform-tools");
     public static string Settings => Path.Combine(Dir(Root), "settings.json");
 
+    public static string PendingApps => Path.Combine(Dir(Root), "pending-reinstall.json");
+
     public static string WindowsData { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "UMToptimizer");
     public static string WindowsBackup => Path.Combine(WindowsData, "backup.json");
